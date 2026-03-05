@@ -1,0 +1,55 @@
+%% SmartScreens Parent App — Full Flow & Data Model
+%% Generated from frontend codebase audit + backend integration spec — March 2026
+
+%% ─────────────────────────────────────────────
+%% DIAGRAM 1 — App Navigation Flow
+%% ─────────────────────────────────────────────
+
+flowchart TD
+    APP([App Start]) --> SS[StartupScreen]
+
+    SS -->|reads FlutterSecureStorage| T{access_token\npresent?}
+
+    T -->|no| LOGIN[LoginScreen]
+    T -->|yes| FPP1["GET /parent/me\nfetchParentProfile()"]
+
+    FPP1 -->|200| OB1{SharedPreferences\nonboarding_completed\n_keycloakId?}
+    FPP1 -->|401| REFRESH1["refreshAccessToken()\n→ retry once"]
+    REFRESH1 -->|fail| LOGOUT1[logout → clear tokens] --> LOGIN
+
+    OB1 -->|false| OBC[OnboardingController\n10 pages]
+    OB1 -->|true| HOME
+
+    LOGIN -->|POST Keycloak /token| KC_LOGIN{Keycloak\n200?}
+    KC_LOGIN -->|fail| LOGIN_ERR[show error]
+    KC_LOGIN -->|success| FPP2["GET /parent/me\nfetchParentProfile()"]
+    FPP2 -->|200| OB2{SharedPreferences\nonboarding_completed\n_keycloakId?}
+    FPP2 -->|fail| LOGIN_ERR
+    OB2 -->|false| OBC
+    OB2 -->|true| HOME
+
+    REGISTER[RegisterScreen] -->|POST Keycloak Admin /users\n+ assign PARENT role| REG_OK[navigate to LoginScreen]
+
+    OBC -->|complete or skip| CO["completeOnboarding()\nPATCH /parent/me/onboarding ✅\n+ fetchParentProfile()\n+ SharedPreferences.setBool(...)"]
+    CO --> HOME[HomeScreen\nparentProfile passed as arg]
+
+    HOME --> KIDS{children\narray empty?}
+    KIDS -->|yes| SETUP[SetupStateHome\n"Add Child Device" CTA]
+    KIDS -->|no| DASH[Dashboard\nshows active child\nname + avatar]
+
+    SETUP -->|tap CTA| ACP[AddChildProfileScreen]
+    DASH -->|tap top bar| DMS[DeviceManagementSheet]
+    DMS -->|tap child| SWITCH[switch activeChildIndex\npersist to SharedPreferences]
+    DMS -->|"Add Another Child"| ACP
+    DMS -->|logout| LOGOUT2[logout → clear tokens] --> LOGIN
+
+    ACP -->|submit\nPOST /parent/me/children| CREATE{201?}
+    CREATE -->|400 / 409 / network| ERR[show SnackBar error]
+    CREATE -->|401| REFRESH2["refreshAccessToken() → retry\nif retry fails → show 'Session expired'"]
+    CREATE -->|201| LDS["LinkDeviceScreen\n(child: ChildProfile)\n⚠️ code 483729 hardcoded\nno real API call"]
+
+    LDS -->|back or "Done"| HOME_POP[pop → HomeScreen\nappends child.toJson() to\n_profile children list locally\nNO GET /parent/me refetch]
+
+    style CO fill:#d4f4dd,stroke:#2d8a4e
+    style LDS fill:#fff3cd,stroke:#b8860b
+    style REFRESH2 fill:#fde,stroke:#c00
