@@ -396,9 +396,9 @@ class AuthService {
       _log("Error: $e");
       _log("═══════════════════════════════════════════");
       _log("⚠️  TROUBLESHOOTING TIPS:");
-      _log("1. Make sure Keycloak is running on 192.168.56.1:8080");
+      _log("1. Make sure Keycloak is running on 192.168.1.18:8080");
       _log("2. Check if device is on same network");
-      _log("3. Try ping 192.168.56.1 from device");
+      _log("3. Try ping 192.168.1.18 from device");
       _log("4. Verify firewall allows port 8080");
       _log("═══════════════════════════════════════════");
       return false;
@@ -491,7 +491,7 @@ class AuthService {
       _log("Error message: $e");
       _log("═══════════════════════════════════════════");
       _log("⚠️  TROUBLESHOOTING:");
-      _log("1. Check backend is running on 192.168.56.1:3000");
+      _log("1. Check backend is running on 192.168.1.18:3000");
       _log("2. Verify CORS is enabled in backend");
       _log("3. Check JWT validation matches Keycloak config");
       _log("4. Verify network connectivity");

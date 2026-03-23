@@ -113,6 +113,35 @@ lib/
    flutter test
    ```
 
+## 👥 Team Setup (Backend + Keycloak URLs)
+
+Do not hardcode IP addresses in source code.
+
+- The app reads URLs from runtime dart-defines.
+- For physical devices, run scripts auto-detect each developer's LAN IP and generate a local file at project root: `.flutter-define.json`.
+- This file is ignored by git, so each teammate keeps their own values.
+
+### Standard workflow per teammate
+
+1. Start backend on port `3000` and Keycloak on port `8080`.
+2. Make sure services bind to `0.0.0.0` (not only `localhost`).
+3. Run the app via script:
+   - Windows: `./run.ps1`
+   - macOS/Linux: `./run.sh`
+
+### If your team uses a shared backend machine
+
+1. Copy `.flutter-define.example.json` to `.flutter-define.json`.
+2. Set both URLs to the shared machine host/IP.
+3. Run Flutter with:
+   - `flutter run --dart-define-from-file=.flutter-define.json`
+
+### Important network notes
+
+- Phone and backend machine must be on the same network.
+- Open firewall ports `3000` and `8080` on the backend machine.
+- Android cleartext HTTP is already enabled in this project (`usesCleartextTraffic=true`).
+
 ## 📱 Supported Platforms
 - iOS
 - Android

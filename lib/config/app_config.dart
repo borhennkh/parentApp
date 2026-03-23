@@ -1,4 +1,22 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 class AppConfig {
-  static const String keycloakBaseUrl = 'http://192.168.100.37:8080';
-  static const String backendBaseUrl   = 'http://192.168.100.37:3000';
+  // Web: Keycloak/backend run on the same machine, so use localhost directly.
+  // Physical device: LAN IP is injected by run.ps1 / run.sh via --dart-define.
+  // Emulator (plain `flutter run`): falls back to 10.0.2.2 (Android loopback).
+  static String get keycloakBaseUrl {
+    if (kIsWeb) return 'http://localhost:8080';
+    return const String.fromEnvironment(
+      'KEYCLOAK_BASE_URL',
+      defaultValue: 'http://10.0.2.2:8080',
+    );
+  }
+
+  static String get backendBaseUrl {
+    if (kIsWeb) return 'http://localhost:3000';
+    return const String.fromEnvironment(
+      'BACKEND_BASE_URL',
+      defaultValue: 'http://10.0.2.2:3000',
+    );
+  }
 }

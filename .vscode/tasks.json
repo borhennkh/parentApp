@@ -1,0 +1,25 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Detect LAN IP",
+      "type": "shell",
+      "command": "PowerShell -ExecutionPolicy Bypass -File \"${workspaceFolder}/tool/detect_ip.ps1\"",
+      "windows": {
+        "command": "PowerShell -ExecutionPolicy Bypass -File \"${workspaceFolder}/tool/detect_ip.ps1\""
+      },
+      "osx": {
+        "command": "bash \"${workspaceFolder}/tool/detect_ip.sh\""
+      },
+      "linux": {
+        "command": "bash \"${workspaceFolder}/tool/detect_ip.sh\""
+      },
+      "presentation": {
+        "reveal": "silent",
+        "panel": "shared",
+        "showReuseMessage": false
+      },
+      "problemMatcher": []
+    }
+  ]
+}
