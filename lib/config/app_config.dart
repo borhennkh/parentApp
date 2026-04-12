@@ -19,4 +19,13 @@ class AppConfig {
       defaultValue: 'http://10.0.2.2:3000',
     );
   }
+
+  /// Django SmartScreens monitoring API (`python manage.py runserver 0.0.0.0:8000`).
+  static String get djangoBaseUrl {
+    if (kIsWeb) return 'http://localhost:8000/api';
+    return const String.fromEnvironment(
+      'DJANGO_BASE_URL',
+      defaultValue: 'http://10.0.2.2:8000/api',
+    );
+  }
 }

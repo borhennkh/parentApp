@@ -8,6 +8,8 @@ import 'login_screen.dart';
 import 'home/setup_state_home.dart';
 import 'child_profile/add_child_profile_screen.dart';
 import 'child_profile/link_device_screen.dart';
+import 'monitoring/app_blocking_screen.dart';
+import 'monitoring/reports_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final Map<String, dynamic> parentProfile;
@@ -342,40 +344,49 @@ class _HomeScreenState extends State<HomeScreen>
               avatarId: childAvatar,
             ),
             const SizedBox(height: 32),
-            // ── Placeholder dashboard body ──
-            Center(
-              child: Column(
-                children: [
-                  const SizedBox(height: 60),
-                  Container(
-                    width: 80,
-                    height: 80,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF7A5AF8).withOpacity(0.08),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.bar_chart_rounded,
-                      size: 38,
-                      color: Color(0xFF7A5AF8),
-                    ),
+            Row(
+              children: [
+                Expanded(
+                  child: _MonitoringDashCard(
+                    icon: Icons.shield_rounded,
+                    title: 'App blocking',
+                    subtitle: 'Django commands',
+                    onTap: () {
+                      final pid = _profile['id'] as String?;
+                      if (pid == null) return;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => AppBlockingScreen(parentId: pid),
+                        ),
+                      );
+                    },
                   ),
-                  const SizedBox(height: 20),
-                  const Text(
-                    'Dashboard coming soon',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF2D1B69),
-                    ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _MonitoringDashCard(
+                    icon: Icons.insights_rounded,
+                    title: 'Reports',
+                    subtitle: 'Usage & blocks',
+                    onTap: () {
+                      final pid = _profile['id'] as String?;
+                      if (pid == null) return;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => ReportsScreen(parentId: pid),
+                        ),
+                      );
+                    },
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Screen time analytics will appear here.',
-                    style: TextStyle(fontSize: 14, color: Colors.grey[500]),
-                  ),
-                ],
-              ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            Text(
+              'Requires Django on port 8000 (see DJANGO_BASE_URL).',
+              style: TextStyle(fontSize: 12, color: Colors.grey[500]),
             ),
           ],
         ),
@@ -444,6 +455,55 @@ class _HomeScreenState extends State<HomeScreen>
             color: Color(0xFF9893B4),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _MonitoringDashCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _MonitoringDashCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: const Color(0xFF7A5AF8), size: 28),
+              const SizedBox(height: 12),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF2D1B69),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                subtitle,
+                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
