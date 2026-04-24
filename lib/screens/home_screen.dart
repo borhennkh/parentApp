@@ -10,6 +10,7 @@ import 'child_profile/add_child_profile_screen.dart';
 import 'child_profile/link_device_screen.dart';
 import 'monitoring/app_usage_screen.dart';
 import 'monitoring/device_usage_screen.dart';
+import 'daily_config_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final Map<String, dynamic> parentProfile;
@@ -381,6 +382,32 @@ class _HomeScreenState extends State<HomeScreen>
                           builder: (_) => AppUsageScreen(
                             parentId: pid,
                             childName: childName,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _MonitoringDashCard(
+                    icon: Icons.auto_stories_rounded,
+                    title: 'Story AI',
+                    subtitle: 'Daily configuration',
+                    onTap: () {
+                      final pid = _profile['id'] as String?;
+                      final cid = active?['id'] as String?;
+                      if (pid == null || cid == null) return;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => DailyConfigScreen(
+                            parentId: pid,
+                            childId: cid,
                           ),
                         ),
                       );
