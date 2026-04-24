@@ -50,6 +50,9 @@ dependencies:
   # QR code rendering
   qr_flutter: ^4.1.0
 
+  # Distinctive typography for Reports dashboard
+  google_fonts: ^6.2.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -30,11 +30,13 @@ if (-not $ip) {
 
 $keycloakUrl = "http://${ip}:8080"
 $backendUrl  = "http://${ip}:3000"
+$djangoUrl   = "http://${ip}:8000/api"
 
 # --- Write .flutter-define.json (read by flutter --dart-define-from-file) ---
 $json = @{
     KEYCLOAK_BASE_URL = $keycloakUrl
     BACKEND_BASE_URL  = $backendUrl
+    DJANGO_BASE_URL   = $djangoUrl
 } | ConvertTo-Json
 
 $outFile = Join-Path $root ".flutter-define.json"
@@ -43,4 +45,7 @@ $json | Set-Content -Path $outFile -Encoding UTF8
 Write-Host "OK  IP detected  : $ip"          -ForegroundColor Cyan
 Write-Host "OK  Keycloak URL : $keycloakUrl" -ForegroundColor Green
 Write-Host "OK  Backend URL  : $backendUrl"  -ForegroundColor Green
+Write-Host "OK  Django URL   : $djangoUrl"   -ForegroundColor Green
 Write-Host "OK  Written to   : .flutter-define.json" -ForegroundColor DarkGray
+
+exit 0

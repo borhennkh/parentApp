@@ -8,8 +8,8 @@ import 'login_screen.dart';
 import 'home/setup_state_home.dart';
 import 'child_profile/add_child_profile_screen.dart';
 import 'child_profile/link_device_screen.dart';
-import 'monitoring/app_blocking_screen.dart';
-import 'monitoring/reports_screen.dart';
+import 'monitoring/app_usage_screen.dart';
+import 'monitoring/device_usage_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final Map<String, dynamic> parentProfile;
@@ -348,16 +348,19 @@ class _HomeScreenState extends State<HomeScreen>
               children: [
                 Expanded(
                   child: _MonitoringDashCard(
-                    icon: Icons.shield_rounded,
-                    title: 'App blocking',
-                    subtitle: 'Django commands',
+                    icon: Icons.insights_rounded,
+                    title: 'Device usage',
+                    subtitle: 'Understand behavior',
                     onTap: () {
                       final pid = _profile['id'] as String?;
                       if (pid == null) return;
                       Navigator.push(
                         context,
                         MaterialPageRoute<void>(
-                          builder: (_) => AppBlockingScreen(parentId: pid),
+                          builder: (_) => DeviceUsageScreen(
+                            parentId: pid,
+                            childName: childName,
+                          ),
                         ),
                       );
                     },
@@ -366,16 +369,19 @@ class _HomeScreenState extends State<HomeScreen>
                 const SizedBox(width: 12),
                 Expanded(
                   child: _MonitoringDashCard(
-                    icon: Icons.insights_rounded,
-                    title: 'Reports',
-                    subtitle: 'Usage & blocks',
+                    icon: Icons.apps_rounded,
+                    title: 'App usage',
+                    subtitle: 'Allow or block apps',
                     onTap: () {
                       final pid = _profile['id'] as String?;
                       if (pid == null) return;
                       Navigator.push(
                         context,
                         MaterialPageRoute<void>(
-                          builder: (_) => ReportsScreen(parentId: pid),
+                          builder: (_) => AppUsageScreen(
+                            parentId: pid,
+                            childName: childName,
+                          ),
                         ),
                       );
                     },

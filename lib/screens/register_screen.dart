@@ -47,7 +47,7 @@ class _RegisterScreenState extends State<RegisterScreen>
     );
     _fade = CurvedAnimation(parent: _ac, curve: Curves.easeOut);
     _slide = Tween<Offset>(
-      begin: const Offset(0, 0.04),
+      begin: const Offset(0, 0.03),
       end: Offset.zero,
     ).animate(CurvedAnimation(parent: _ac, curve: Curves.easeOutCubic));
     _ac.forward();
@@ -120,68 +120,53 @@ class _RegisterScreenState extends State<RegisterScreen>
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     if (!_agreed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Please agree to terms and conditions'),
-          backgroundColor: AppColors.softRed,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          margin: const EdgeInsets.all(16),
-        ),
-      );
+      _showError('Please agree to the terms to continue.');
       return;
     }
-    
+
     setState(() => _loading = true);
-    
-    debugPrint("🔐🔐🔐 AUTH >>> Starting registration process...");
-    
-    // Call registration API
+
     final result = await _authService.register(
       firstName: _firstCtrl.text.trim(),
       lastName: _lastCtrl.text.trim(),
       email: _emailCtrl.text.trim(),
       password: _passCtrl.text,
     );
-    
+
     if (!mounted) return;
     setState(() => _loading = false);
-    
+
     if (result['success'] == true) {
-      // Registration successful
-      debugPrint("🔐🔐🔐 AUTH >>> ✅ Registration completed successfully!");
-      
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(result['message'] ?? 'Account created successfully!'),
           backgroundColor: AppColors.softTeal,
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           margin: const EdgeInsets.all(16),
           duration: const Duration(seconds: 3),
         ),
       );
-      
-      // Wait a moment then go back to login
       await Future.delayed(const Duration(seconds: 2));
-      if (mounted) {
-        Navigator.pop(context);
-      }
+      if (mounted) Navigator.pop(context);
     } else {
-      // Registration failed
-      debugPrint("🔐🔐🔐 AUTH >>> ❌ Registration failed: ${result['message']}");
-      
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result['message'] ?? 'Registration failed. Please try again.'),
-          backgroundColor: AppColors.softRed,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          margin: const EdgeInsets.all(16),
-          duration: const Duration(seconds: 5),
-        ),
-      );
+      _showError(
+          result['message'] ?? 'Registration failed. Please try again.');
     }
+  }
+
+  void _showError(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: AppColors.softRed,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        margin: const EdgeInsets.all(16),
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   // ══════════════════════════════════════════════════════════
@@ -189,6 +174,8 @@ class _RegisterScreenState extends State<RegisterScreen>
   // ══════════════════════════════════════════════════════════
   @override
   Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light.copyWith(
         statusBarColor: Colors.transparent,
@@ -199,240 +186,253 @@ class _RegisterScreenState extends State<RegisterScreen>
           opacity: _fade,
           child: SlideTransition(
             position: _slide,
-            child: CustomScrollView(
-              physics: const BouncingScrollPhysics(),
-              slivers: [
-                // ── Gradient header (not a SliverAppBar — just a pinned-height box) ──
-                SliverToBoxAdapter(child: _buildHeader()),
-
-                // ── Form card + footer ──
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: SingleChildScrollView(
+              physics: const ClampingScrollPhysics(),
+              child: Column(
+                children: [
+                  _buildHeader(mq),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 28, 24, 0),
                     child: Column(
                       children: [
-                        const SizedBox(height: 20),
-                        _buildCard(),
-                        const SizedBox(height: 24),
+                        _buildFormSection(),
+                        const SizedBox(height: 32),
                         _buildFooter(),
-                        SizedBox(
-                          height: MediaQuery.of(context).padding.bottom + 20,
-                        ),
+                        SizedBox(height: mq.padding.bottom + 24),
                       ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ══════════════════════════════════════════════════════════
-  //  HEADER — gradient container with back button + text
-  // ══════════════════════════════════════════════════════════
-  Widget _buildHeader() {
-    final topPad = MediaQuery.of(context).padding.top;
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.only(top: topPad),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF6B5FA0),
-            Color(0xFF5E548E),
-            Color(0xFF4A4274),
-          ],
-        ),
-        borderRadius: BorderRadius.vertical(
-          bottom: Radius.circular(32),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Back button
-          Padding(
-            padding: const EdgeInsets.only(left: 4, top: 8),
-            child: IconButton(
-              onPressed: () => Navigator.of(context).pop(),
-              icon: const Icon(
-                Icons.arrow_back_ios_new_rounded,
-                size: 20,
-                color: Colors.white,
-              ),
-              splashRadius: 22,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            ),
-          ),
-
-          // Title + subtitle
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Create Account',
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                    letterSpacing: -0.5,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Set up your parent profile to get started.',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.white.withValues(alpha: 0.85),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ══════════════════════════════════════════════════════════
-  //  FORM CARD
-  // ══════════════════════════════════════════════════════════
-  Widget _buildCard() {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF5E548E).withValues(alpha: 0.08),
-            blurRadius: 32,
-            offset: const Offset(0, 10),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 24, 22, 22),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildChip(),
-              const SizedBox(height: 22),
-
-              // First / Last name
-              Row(
-                children: [
-                  Expanded(
-                    child: _buildLabelledField(
-                      label: 'First name',
-                      child: _buildNameField(
-                        ctrl: _firstCtrl,
-                        focus: _firstFocus,
-                        next: _lastFocus,
-                        hint: 'John',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _buildLabelledField(
-                      label: 'Last name',
-                      child: _buildNameField(
-                        ctrl: _lastCtrl,
-                        focus: _lastFocus,
-                        next: _emailFocus,
-                        hint: 'Doe',
-                      ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-
-              // Email
-              _buildLabelledField(
-                label: 'Email address',
-                child: _buildEmailField(),
-              ),
-              const SizedBox(height: 16),
-
-              // Password
-              _buildLabelledField(
-                label: 'Password',
-                child: _buildPasswordField(),
-              ),
-              if (_passCtrl.text.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                _buildStrengthBar(),
-              ],
-              const SizedBox(height: 16),
-
-              // Confirm password
-              _buildLabelledField(
-                label: 'Confirm password',
-                child: _buildConfirmField(),
-              ),
-              const SizedBox(height: 20),
-
-              // Terms
-              _buildTermsRow(),
-              const SizedBox(height: 24),
-
-              // Submit
-              _buildSubmitBtn(),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  // ── Registration chip ──
-  Widget _buildChip() {
+  // ══════════════════════════════════════════════════════════
+  //  HEADER
+  // ══════════════════════════════════════════════════════════
+  Widget _buildHeader(MediaQueryData mq) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: AppColors.deepPurple.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(20),
+      width: double.infinity,
+      padding: EdgeInsets.only(top: mq.padding.top),
+      decoration: const BoxDecoration(
+        color: AppColors.deepPurple,
+        borderRadius: BorderRadius.vertical(
+          bottom: Radius.circular(32),
+        ),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Stack(
         children: [
-          Icon(Icons.person_add_outlined,
-              size: 14, color: AppColors.deepPurple),
-          const SizedBox(width: 5),
-          Text(
-            'Parent Registration',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: AppColors.deepPurple,
+          // Decorative circles
+          Positioned(
+            top: -10,
+            right: -20,
+            child: Container(
+              width: 100,
+              height: 100,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.05),
+              ),
             ),
+          ),
+          Positioned(
+            bottom: 10,
+            left: -25,
+            child: Container(
+              width: 70,
+              height: 70,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.04),
+              ),
+            ),
+          ),
+
+          // Content
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Back button
+              Padding(
+                padding: const EdgeInsets.only(left: 8, top: 8),
+                child: IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(
+                    Icons.arrow_back_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                  splashRadius: 22,
+                ),
+              ),
+
+              // Title
+              Padding(
+                padding: const EdgeInsets.fromLTRB(28, 4, 28, 36),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Create account',
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        letterSpacing: -0.5,
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Set up your profile to start protecting your child.',
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: Colors.white.withValues(alpha: 0.75),
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  // ── Label + child shortcut ──
-  Widget _buildLabelledField({
-    required String label,
-    required Widget child,
-  }) {
+  // ══════════════════════════════════════════════════════════
+  //  FORM SECTION
+  // ══════════════════════════════════════════════════════════
+  Widget _buildFormSection() {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.deepPurple.withValues(alpha: 0.06),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ── Personal info section ──
+            _buildSectionLabel('Personal information'),
+            const SizedBox(height: 14),
+
+            // Name row
+            Row(
+              children: [
+                Expanded(
+                  child: _buildFieldGroup(
+                    label: 'First name',
+                    child: _buildNameInput(
+                      ctrl: _firstCtrl,
+                      focus: _firstFocus,
+                      next: _lastFocus,
+                      hint: 'John',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _buildFieldGroup(
+                    label: 'Last name',
+                    child: _buildNameInput(
+                      ctrl: _lastCtrl,
+                      focus: _lastFocus,
+                      next: _emailFocus,
+                      hint: 'Doe',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // Email
+            _buildFieldGroup(
+              label: 'Email address',
+              child: _buildEmailInput(),
+            ),
+
+            const SizedBox(height: 24),
+
+            // ── Security section ──
+            _buildSectionLabel('Security'),
+            const SizedBox(height: 14),
+
+            // Password
+            _buildFieldGroup(
+              label: 'Password',
+              child: _buildPasswordInput(),
+            ),
+            if (_passCtrl.text.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              _buildStrengthBar(),
+            ],
+            const SizedBox(height: 16),
+
+            // Confirm password
+            _buildFieldGroup(
+              label: 'Confirm password',
+              child: _buildConfirmInput(),
+            ),
+            const SizedBox(height: 24),
+
+            // Divider
+            const Divider(color: Color(0xFFF0EFF4), height: 1),
+            const SizedBox(height: 20),
+
+            // Terms
+            _buildTermsRow(),
+            const SizedBox(height: 24),
+
+            // Submit
+            _buildSubmitButton(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSectionLabel(String text) {
+    return Row(
+      children: [
+        Container(
+          width: 3,
+          height: 16,
+          decoration: BoxDecoration(
+            color: AppColors.deepPurple,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          text,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: AppColors.primaryText.withValues(alpha: 0.6),
+            letterSpacing: 0.3,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFieldGroup({required String label, required Widget child}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -445,47 +445,54 @@ class _RegisterScreenState extends State<RegisterScreen>
             letterSpacing: 0.1,
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         child,
       ],
     );
   }
 
-  // ── Shared decoration ──
-  InputDecoration _deco({
+  InputDecoration _inputDecoration({
     required String hint,
-    IconData? icon,
-    Widget? suffix,
+    IconData? prefixIcon,
+    Widget? suffixIcon,
   }) {
-    const bdr = Color(0xFFE6E5ED);
     return InputDecoration(
       hintText: hint,
       hintStyle: TextStyle(
         fontSize: 14,
-        color: AppColors.secondaryText.withValues(alpha: 0.45),
+        color: AppColors.secondaryText.withValues(alpha: 0.4),
       ),
-      prefixIcon: icon != null
+      prefixIcon: prefixIcon != null
           ? Padding(
               padding: const EdgeInsets.only(left: 14, right: 10),
-              child: Icon(icon, size: 20, color: AppColors.secondaryText),
+              child:
+                  Icon(prefixIcon, size: 20, color: AppColors.secondaryText),
             )
           : null,
       prefixIconConstraints:
-          icon != null ? const BoxConstraints(minWidth: 0, minHeight: 0) : null,
-      suffixIcon: suffix,
+          prefixIcon != null
+              ? const BoxConstraints(minWidth: 0, minHeight: 0)
+              : null,
+      suffixIcon: suffixIcon != null
+          ? Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: suffixIcon,
+            )
+          : null,
+      suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
       filled: true,
-      fillColor: const Color(0xFFFAFAFC),
+      fillColor: const Color(0xFFF7F6FA),
       contentPadding: EdgeInsets.symmetric(
-        horizontal: icon != null ? 16 : 14,
+        horizontal: prefixIcon != null ? 16 : 14,
         vertical: 15,
       ),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: bdr),
+        borderSide: const BorderSide(color: Color(0xFFEAE8F0)),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: bdr),
+        borderSide: const BorderSide(color: Color(0xFFEAE8F0)),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
@@ -503,8 +510,7 @@ class _RegisterScreenState extends State<RegisterScreen>
     );
   }
 
-  // ── Name field ──
-  Widget _buildNameField({
+  Widget _buildNameInput({
     required TextEditingController ctrl,
     required FocusNode focus,
     required FocusNode next,
@@ -517,8 +523,8 @@ class _RegisterScreenState extends State<RegisterScreen>
       textCapitalization: TextCapitalization.words,
       onChanged: (_) => setState(() {}),
       onFieldSubmitted: (_) => next.requestFocus(),
-      style: const TextStyle(fontSize: 15),
-      decoration: _deco(hint: hint),
+      style: const TextStyle(fontSize: 15, color: AppColors.primaryText),
+      decoration: _inputDecoration(hint: hint),
       validator: (v) {
         if (v == null || v.trim().isEmpty) return 'Required';
         return null;
@@ -526,8 +532,7 @@ class _RegisterScreenState extends State<RegisterScreen>
     );
   }
 
-  // ── Email field ──
-  Widget _buildEmailField() {
+  Widget _buildEmailInput() {
     return TextFormField(
       controller: _emailCtrl,
       focusNode: _emailFocus,
@@ -535,9 +540,11 @@ class _RegisterScreenState extends State<RegisterScreen>
       textInputAction: TextInputAction.next,
       onChanged: (_) => setState(() {}),
       onFieldSubmitted: (_) => _passFocus.requestFocus(),
-      style: const TextStyle(fontSize: 15),
-      decoration:
-          _deco(hint: 'you@email.com', icon: Icons.mail_outline_rounded),
+      style: const TextStyle(fontSize: 15, color: AppColors.primaryText),
+      decoration: _inputDecoration(
+        hint: 'you@example.com',
+        prefixIcon: Icons.mail_outline_rounded,
+      ),
       validator: (v) {
         if (v == null || v.isEmpty) return 'Enter your email';
         if (!v.contains('@') || !v.contains('.')) return 'Enter a valid email';
@@ -546,8 +553,7 @@ class _RegisterScreenState extends State<RegisterScreen>
     );
   }
 
-  // ── Password field ──
-  Widget _buildPasswordField() {
+  Widget _buildPasswordInput() {
     return TextFormField(
       controller: _passCtrl,
       focusNode: _passFocus,
@@ -558,25 +564,30 @@ class _RegisterScreenState extends State<RegisterScreen>
         setState(() {});
       },
       onFieldSubmitted: (_) => _confirmFocus.requestFocus(),
-      style: const TextStyle(fontSize: 15),
-      decoration: _deco(
-        hint: '••••••••',
-        icon: Icons.lock_outline_rounded,
-        suffix: _buildEyeBtn(
-          obscure: _obscurePass,
+      style: const TextStyle(fontSize: 15, color: AppColors.primaryText),
+      decoration: _inputDecoration(
+        hint: 'At least 6 characters',
+        prefixIcon: Icons.lock_outline_rounded,
+        suffixIcon: GestureDetector(
           onTap: () => setState(() => _obscurePass = !_obscurePass),
+          child: Icon(
+            _obscurePass
+                ? Icons.visibility_off_outlined
+                : Icons.visibility_outlined,
+            size: 20,
+            color: AppColors.secondaryText.withValues(alpha: 0.5),
+          ),
         ),
       ),
       validator: (v) {
         if (v == null || v.isEmpty) return 'Enter a password';
-        if (v.length < 6) return 'Min 6 characters';
+        if (v.length < 6) return 'At least 6 characters';
         return null;
       },
     );
   }
 
-  // ── Confirm field ──
-  Widget _buildConfirmField() {
+  Widget _buildConfirmInput() {
     return TextFormField(
       controller: _confirmCtrl,
       focusNode: _confirmFocus,
@@ -584,13 +595,19 @@ class _RegisterScreenState extends State<RegisterScreen>
       textInputAction: TextInputAction.done,
       onChanged: (_) => setState(() {}),
       onFieldSubmitted: (_) => _submit(),
-      style: const TextStyle(fontSize: 15),
-      decoration: _deco(
-        hint: '••••••••',
-        icon: Icons.lock_outline_rounded,
-        suffix: _buildEyeBtn(
-          obscure: _obscureConfirm,
+      style: const TextStyle(fontSize: 15, color: AppColors.primaryText),
+      decoration: _inputDecoration(
+        hint: 'Repeat your password',
+        prefixIcon: Icons.lock_outline_rounded,
+        suffixIcon: GestureDetector(
           onTap: () => setState(() => _obscureConfirm = !_obscureConfirm),
+          child: Icon(
+            _obscureConfirm
+                ? Icons.visibility_off_outlined
+                : Icons.visibility_outlined,
+            size: 20,
+            color: AppColors.secondaryText.withValues(alpha: 0.5),
+          ),
         ),
       ),
       validator: (v) {
@@ -601,22 +618,6 @@ class _RegisterScreenState extends State<RegisterScreen>
     );
   }
 
-  // ── Eye toggle ──
-  Widget _buildEyeBtn({required bool obscure, required VoidCallback onTap}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.only(right: 12),
-        child: Icon(
-          obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-          size: 20,
-          color: AppColors.secondaryText,
-        ),
-      ),
-    );
-  }
-
-  // ── Strength bar ──
   Widget _buildStrengthBar() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -626,13 +627,13 @@ class _RegisterScreenState extends State<RegisterScreen>
             return Expanded(
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 250),
-                height: 4,
+                height: 3,
                 margin: EdgeInsets.only(right: i < 3 ? 6 : 0),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(2),
                   color: i < _passStrength
                       ? _strengthColor
-                      : const Color(0xFFE6E5ED),
+                      : const Color(0xFFEAE8F0),
                 ),
               ),
             );
@@ -643,8 +644,8 @@ class _RegisterScreenState extends State<RegisterScreen>
           Text(
             _strengthLabel,
             style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
               color: _strengthColor,
             ),
           ),
@@ -653,7 +654,6 @@ class _RegisterScreenState extends State<RegisterScreen>
     );
   }
 
-  // ── Terms checkbox ──
   Widget _buildTermsRow() {
     return GestureDetector(
       onTap: () => setState(() => _agreed = !_agreed),
@@ -670,7 +670,7 @@ class _RegisterScreenState extends State<RegisterScreen>
               borderRadius: BorderRadius.circular(6),
               border: Border.all(
                 color:
-                    _agreed ? AppColors.deepPurple : const Color(0xFFC5C5CF),
+                    _agreed ? AppColors.deepPurple : const Color(0xFFCBCAD4),
                 width: 1.5,
               ),
             ),
@@ -686,7 +686,7 @@ class _RegisterScreenState extends State<RegisterScreen>
                 style: TextStyle(
                   fontSize: 13,
                   color: AppColors.secondaryText.withValues(alpha: 0.8),
-                  height: 1.4,
+                  height: 1.5,
                 ),
                 children: const [
                   TextSpan(
@@ -713,59 +713,38 @@ class _RegisterScreenState extends State<RegisterScreen>
     );
   }
 
-  // ── Submit button ──
-  Widget _buildSubmitBtn() {
+  Widget _buildSubmitButton() {
     return SizedBox(
       width: double.infinity,
       height: 52,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          gradient: _canSubmit
-              ? const LinearGradient(
-                  colors: [Color(0xFF6F63A8), Color(0xFF5E548E)],
-                )
-              : null,
-          color: _canSubmit ? null : const Color(0xFFD2CFE0),
-          boxShadow: _canSubmit
-              ? [
-                  BoxShadow(
-                    color: AppColors.deepPurple.withValues(alpha: 0.30),
-                    blurRadius: 14,
-                    offset: const Offset(0, 5),
-                  ),
-                ]
-              : null,
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
+      child: ElevatedButton(
+        onPressed: _canSubmit && !_loading ? _submit : null,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.deepPurple,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: AppColors.deepPurple.withValues(alpha: 0.4),
+          disabledForegroundColor: Colors.white.withValues(alpha: 0.7),
+          elevation: 0,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
-            onTap: _canSubmit && !_loading ? _submit : null,
-            child: Center(
-              child: _loading
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        valueColor:
-                            AlwaysStoppedAnimation<Color>(Colors.white),
-                      ),
-                    )
-                  : const Text(
-                      'Create Account',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-            ),
           ),
         ),
+        child: _loading
+            ? const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                ),
+              )
+            : const Text(
+                'Create account',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
       ),
     );
   }
@@ -778,14 +757,14 @@ class _RegisterScreenState extends State<RegisterScreen>
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         Text(
-          'Already have an account?  ',
+          'Already have an account? ',
           style: TextStyle(
             fontSize: 14,
-            color: AppColors.secondaryText.withValues(alpha: 0.75),
+            color: AppColors.secondaryText.withValues(alpha: 0.7),
           ),
         ),
         GestureDetector(
-          onTap: () => Navigator.of(context).pop(),
+          onTap: () => Navigator.pop(context),
           child: const Text(
             'Sign in',
             style: TextStyle(
