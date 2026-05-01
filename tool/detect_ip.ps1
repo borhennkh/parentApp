@@ -30,7 +30,7 @@ if (-not $ip) {
 
 $keycloakUrl = "http://${ip}:8080"
 $backendUrl  = "http://${ip}:3000"
-$djangoUrl   = "http://${ip}:8000/api"
+$djangoUrl   = "http://${ip}:8001/api"
 
 # --- Write .flutter-define.json (read by flutter --dart-define-from-file) ---
 $json = @{

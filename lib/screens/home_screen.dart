@@ -418,7 +418,7 @@ class _HomeScreenState extends State<HomeScreen>
             ),
             const SizedBox(height: 24),
             Text(
-              'Requires Django on port 8000 (see DJANGO_BASE_URL).',
+              'Requires monitoring-service on port 8001 (see DJANGO_BASE_URL).',
               style: TextStyle(fontSize: 12, color: Colors.grey[500]),
             ),
           ],

@@ -20,12 +20,11 @@ class AppConfig {
     );
   }
 
-  /// Django SmartScreens monitoring API (`python manage.py runserver 0.0.0.0:8000`).
   static String get djangoBaseUrl {
-    if (kIsWeb) return 'http://localhost:8000/api';
+    if (kIsWeb) return 'http://localhost:8001/api';
     return const String.fromEnvironment(
       'DJANGO_BASE_URL',
-      defaultValue: 'http://10.0.2.2:8000/api',
+      defaultValue: 'http://10.0.2.2:8001/api',
     );
   }
 }
