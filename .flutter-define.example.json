@@ -1,0 +1,4 @@
+{
+  "KEYCLOAK_BASE_URL": "http://YOUR_IP_OR_HOST:8080",
+  "BACKEND_BASE_URL": "http://YOUR_IP_OR_HOST:3000"
+}

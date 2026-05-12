@@ -1,0 +1,210 @@
+// Bonding API for the parent app — hits the v2 gamification surface inside
+// the Django monitoring service.
+
+import 'package:dio/dio.dart';
+
+import '../../../config/app_config.dart';
+import '../models/bonding_models.dart';
+
+class BondingApi {
+  BondingApi() : _dio = Dio(BaseOptions(
+          baseUrl: AppConfig.djangoBaseUrl,
+          connectTimeout: const Duration(seconds: 20),
+          receiveTimeout: const Duration(seconds: 20),
+          contentType: Headers.jsonContentType,
+          validateStatus: (s) => s != null && s < 500,
+        ));
+
+  final Dio _dio;
+
+  Future<Map<String, dynamic>?> bondingConfig(String pairingId) async {
+    final r = await _dio.get('/v2/gamification/core/pairing/$pairingId/bonding-config');
+    if (r.statusCode == 200 && r.data is Map) {
+      return Map<String, dynamic>.from(r.data as Map);
+    }
+    return null;
+  }
+
+  Future<void> enableBonding(String pairingId) async {
+    await _dio.post('/v2/gamification/core/pairing/$pairingId/enable-bonding');
+  }
+
+  // Vault --------------------------------------------------------------
+  Future<FamilyVault?> vaultFor(String pairingId) async {
+    final r = await _dio.get('/v2/gamification/vault/$pairingId');
+    if (r.statusCode == 200 && r.data is Map) {
+      return FamilyVault.fromJson(Map<String, dynamic>.from(r.data as Map));
+    }
+    return null;
+  }
+
+  Future<FamilyVault?> createVault({
+    required String pairingId,
+    required String description,
+    required int target,
+    required String reward,
+  }) async {
+    final r = await _dio.post('/v2/gamification/vault', data: {
+      'pairing_id': pairingId,
+      'description': description,
+      'target_bond_tokens': target,
+      'real_world_reward': reward,
+    });
+    if (r.statusCode == 201 && r.data is Map) {
+      return FamilyVault.fromJson(Map<String, dynamic>.from(r.data as Map));
+    }
+    return null;
+  }
+
+  Future<void> confirmVault(String vaultId) async {
+    await _dio.post('/v2/gamification/vault/$vaultId/confirm-reward');
+  }
+
+  // Influence ---------------------------------------------------------
+  Future<InfluenceBalance> influence(String parentId) async {
+    final r = await _dio.get('/v2/gamification/influence/$parentId');
+    if (r.statusCode == 200 && r.data is Map) {
+      return InfluenceBalance.fromJson(Map<String, dynamic>.from(r.data as Map));
+    }
+    return InfluenceBalance.empty;
+  }
+
+  Future<List<Superpower>> superpowers(String parentId) async {
+    final r = await _dio.get('/v2/gamification/influence/superpowers/$parentId');
+    if (r.statusCode == 200 && r.data is Map) {
+      final powers = (r.data as Map)['powers'] as List? ?? const [];
+      return powers
+          .map((e) => Superpower.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<bool> spendSuperpower({required String parentId, required String powerType}) async {
+    final r = await _dio.post('/v2/gamification/influence/spend',
+        data: {'parent_id': parentId, 'power_type': powerType});
+    return r.statusCode == 201;
+  }
+
+  // Kudos -------------------------------------------------------------
+  Future<bool> sendKudos({
+    required String pairingId,
+    required String senderId,
+    required String recipientId,
+    required String type,
+    String? presetKey,
+    String? message,
+    String? mediaUrl,
+  }) async {
+    final r = await _dio.post('/v2/gamification/kudos', data: {
+      'pairing_id': pairingId,
+      'sender_id': senderId,
+      'sender_role': 'PARENT',
+      'recipient_id': recipientId,
+      'type': type,
+      if (presetKey != null) 'preset_key': presetKey,
+      if (message != null) 'message': message,
+      if (mediaUrl != null) 'media_url': mediaUrl,
+    });
+    return r.statusCode == 201;
+  }
+
+  // Co-adventures -----------------------------------------------------
+  Future<List<CoAdventure>> coAdventuresLog(String pairingId) async {
+    final r = await _dio.get('/v2/gamification/co-adventure/log/$pairingId');
+    if (r.statusCode == 200 && r.data is List) {
+      return (r.data as List)
+          .map((e) => CoAdventure.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<CoAdventure?> createCoAdventure({
+    required String pairingId,
+    required String title,
+    required String description,
+    int rewardStars = 0,
+    int rewardGems = 0,
+  }) async {
+    final r = await _dio.post('/v2/gamification/co-adventure', data: {
+      'pairing_id': pairingId,
+      'title': title,
+      'description': description,
+      'reward_stars': rewardStars,
+      'reward_gems': rewardGems,
+    });
+    if (r.statusCode == 201 && r.data is Map) {
+      return CoAdventure.fromJson(Map<String, dynamic>.from(r.data as Map));
+    }
+    return null;
+  }
+
+  Future<bool> verifyCoAdventure(String advId, {String? reactionClipId}) async {
+    final r = await _dio.patch('/v2/gamification/co-adventure/$advId/parent-verify',
+        data: {if (reactionClipId != null) 'reaction_clip_id': reactionClipId});
+    return r.statusCode == 200;
+  }
+
+  // Streaks -----------------------------------------------------------
+  Future<List<FamilyStreak>> streaks(String pairingId) async {
+    final r = await _dio.get('/v2/gamification/streak/$pairingId');
+    if (r.statusCode == 200 && r.data is List) {
+      return (r.data as List)
+          .map((e) => FamilyStreak.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    return const [];
+  }
+
+  // Surprise ---------------------------------------------------------
+  Future<bool> sendSurprise({
+    required String pairingId,
+    required String parentId,
+    required String childId,
+    required int stars,
+    String voiceNote = '',
+    String? itemKey,
+  }) async {
+    final r = await _dio.post('/v2/gamification/surprise', data: {
+      'pairing_id': pairingId,
+      'parent_id': parentId,
+      'child_id': childId,
+      'stars': stars,
+      'voice_note': voiceNote,
+      if (itemKey != null) 'item_key': itemKey,
+    });
+    return r.statusCode == 201;
+  }
+
+  Future<List<SurpriseGift>> giftHistory(String pairingId) async {
+    final r = await _dio.get('/v2/gamification/surprise/history/$pairingId');
+    if (r.statusCode == 200 && r.data is List) {
+      return (r.data as List)
+          .map((e) => SurpriseGift.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    return const [];
+  }
+
+  // Avatar -----------------------------------------------------------
+  Future<ParentAvatar?> avatar(String parentId) async {
+    final r = await _dio.get('/v2/gamification/avatar/$parentId');
+    if (r.statusCode == 200 && r.data is Map) {
+      return ParentAvatar.fromJson(Map<String, dynamic>.from(r.data as Map));
+    }
+    return null;
+  }
+
+  Future<ParentAvatar?> upsertAvatar({required String parentId, required String animalKey, required String colorScheme}) async {
+    final r = await _dio.post('/v2/gamification/avatar', data: {
+      'parent_id': parentId,
+      'animal_key': animalKey,
+      'color_scheme': colorScheme,
+    });
+    if (r.statusCode == 200 && r.data is Map) {
+      return ParentAvatar.fromJson(Map<String, dynamic>.from(r.data as Map));
+    }
+    return null;
+  }
+}

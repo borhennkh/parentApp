@@ -1,0 +1,20 @@
+{
+  "configurations": [
+    {
+      "name": "Flutter (Auto IP — Physical Device / Browser)",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "preLaunchTask": "Detect LAN IP",
+      "args": [
+        "--dart-define-from-file=.flutter-define.json"
+      ]
+    },
+    {
+      "name": "Flutter (Emulator / 10.0.2.2)",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart"
+    }
+  ]
+}
