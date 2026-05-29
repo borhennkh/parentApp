@@ -21,10 +21,10 @@ class AppConfig {
   }
 
   static String get djangoBaseUrl {
-    if (kIsWeb) return 'http://localhost:8001/api';
+    if (kIsWeb) return 'http://localhost:8001/api/';
     return const String.fromEnvironment(
       'DJANGO_BASE_URL',
-      defaultValue: 'http://10.0.2.2:8001/api',
+      defaultValue: 'http://10.0.2.2:8001/api/',
     );
   }
 }

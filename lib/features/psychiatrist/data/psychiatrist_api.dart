@@ -7,7 +7,7 @@ import '../models/psychiatrist_models.dart';
 
 class PsychiatristApi {
   PsychiatristApi() : _dio = Dio(BaseOptions(
-          baseUrl: AppConfig.djangoBaseUrl,
+          baseUrl: AppConfig.djangoBaseUrl.endsWith('/') ? AppConfig.djangoBaseUrl : '${AppConfig.djangoBaseUrl}/',
           connectTimeout: const Duration(seconds: 20),
           receiveTimeout: const Duration(seconds: 30),
           contentType: Headers.jsonContentType,
@@ -17,7 +17,7 @@ class PsychiatristApi {
   final Dio _dio;
 
   Future<List<PsychiatristReport>> reportsForParent(String parentId) async {
-    final r = await _dio.get('/v2/psychiatrist/reports/parent/$parentId');
+    final r = await _dio.get('v2/psychiatrist/reports/parent/$parentId');
     if (r.statusCode == 200 && r.data is List) {
       return (r.data as List)
           .map((e) => PsychiatristReport.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -28,7 +28,7 @@ class PsychiatristApi {
 
   Future<List<PsychiatristWarning>> warningsForParent(String parentId, {bool onlyOpen = true}) async {
     final r = await _dio.get(
-      '/v2/psychiatrist/warnings/parent/$parentId',
+      'v2/psychiatrist/warnings/parent/$parentId',
       queryParameters: {'only_open': onlyOpen ? 'true' : 'false'},
     );
     if (r.statusCode == 200 && r.data is List) {
@@ -40,15 +40,15 @@ class PsychiatristApi {
   }
 
   Future<void> acknowledge(String warningId) async {
-    await _dio.post('/v2/psychiatrist/warnings/$warningId/ack');
+    await _dio.post('v2/psychiatrist/warnings/$warningId/ack');
   }
 
   Future<void> markReportSeen(String reportId) async {
-    await _dio.post('/v2/psychiatrist/reports/$reportId/seen');
+    await _dio.post('v2/psychiatrist/reports/$reportId/seen');
   }
 
   Future<PsychiatristReport?> generateNow({required String childId, int lookbackDays = 7}) async {
-    final r = await _dio.post('/v2/psychiatrist/reports/generate',
+    final r = await _dio.post('v2/psychiatrist/reports/generate',
         data: {'child_id': childId, 'lookback_days': lookbackDays});
     if (r.statusCode == 201 && r.data is Map) {
       return PsychiatristReport.fromJson(Map<String, dynamic>.from(r.data as Map));
@@ -57,7 +57,7 @@ class PsychiatristApi {
   }
 
   Future<int> scanNow(String childId) async {
-    final r = await _dio.post('/v2/psychiatrist/warnings/scan',
+    final r = await _dio.post('v2/psychiatrist/warnings/scan',
         data: {'child_id': childId});
     if (r.statusCode == 200 && r.data is Map) {
       return ((r.data as Map)['created'] ?? 0) as int;
@@ -65,3 +65,4 @@ class PsychiatristApi {
     return 0;
   }
 }
+

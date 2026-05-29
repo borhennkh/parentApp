@@ -11,6 +11,8 @@ import 'child_profile/link_device_screen.dart';
 import 'monitoring/app_usage_screen.dart';
 import 'monitoring/device_usage_screen.dart';
 import 'daily_config_screen.dart';
+import '../features/bonding/screens/bond_dashboard_screen.dart';
+import '../features/psychiatrist/screens/psychiatrist_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final Map<String, dynamic> parentProfile;
@@ -406,6 +408,59 @@ class _HomeScreenState extends State<HomeScreen>
                         context,
                         MaterialPageRoute<void>(
                           builder: (_) => DailyConfigScreen(
+                            parentId: pid,
+                            childId: cid,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _MonitoringDashCard(
+                    icon: Icons.favorite_rounded,
+                    title: 'Family Bond',
+                    subtitle: 'Kudos, streaks & vault',
+                    onTap: () {
+                      final pid = _profile['id'] as String?;
+                      final cid = active?['id'] as String?;
+                      // pairingId stored as 'pairing_id' in the child map
+                      final pairingId =
+                          (active?['pairing_id'] as String?) ??
+                          (active?['id'] as String? ?? '');
+                      if (pid == null || cid == null) return;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => BondDashboardScreen(
+                            pairingId: pairingId,
+                            parentId: pid,
+                            childId: cid,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _MonitoringDashCard(
+                    icon: Icons.psychology_rounded,
+                    title: 'AI Wellbeing',
+                    subtitle: 'Reports & alerts',
+                    onTap: () {
+                      final pid = _profile['id'] as String?;
+                      final cid = active?['id'] as String?;
+                      if (pid == null || cid == null) return;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => PsychiatristScreen(
                             parentId: pid,
                             childId: cid,
                           ),

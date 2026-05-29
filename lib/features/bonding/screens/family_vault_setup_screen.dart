@@ -3,8 +3,17 @@ import 'package:flutter/material.dart';
 import '../data/bonding_api.dart';
 
 class FamilyVaultSetupScreen extends StatefulWidget {
-  const FamilyVaultSetupScreen({super.key, required this.pairingId});
+  const FamilyVaultSetupScreen({
+    super.key,
+    required this.pairingId,
+    this.initialReward,
+    this.initialDescription,
+    this.initialTarget,
+  });
   final String pairingId;
+  final String? initialReward;
+  final String? initialDescription;
+  final int? initialTarget;
 
   @override
   State<FamilyVaultSetupScreen> createState() => _FamilyVaultSetupScreenState();
@@ -16,6 +25,14 @@ class _FamilyVaultSetupScreenState extends State<FamilyVaultSetupScreen> {
   final _descCtrl = TextEditingController();
   int _target = 50;
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _rewardCtrl.text = widget.initialReward ?? '';
+    _descCtrl.text = widget.initialDescription ?? '';
+    _target = widget.initialTarget ?? 50;
+  }
 
   static const _presets = [
     ('Movie night together', 30),
@@ -34,7 +51,7 @@ class _FamilyVaultSetupScreenState extends State<FamilyVaultSetupScreen> {
   Future<void> _save() async {
     if (_rewardCtrl.text.trim().isEmpty) return;
     setState(() => _saving = true);
-    final ok = await _api.createVault(
+    final ok = await _api.configureVault(
       pairingId: widget.pairingId,
       description: _descCtrl.text.trim(),
       target: _target,
@@ -100,7 +117,7 @@ class _FamilyVaultSetupScreenState extends State<FamilyVaultSetupScreen> {
           const SizedBox(height: 16),
           ElevatedButton(
             onPressed: _saving ? null : _save,
-            child: Text(_saving ? 'Saving…' : 'Create vault'),
+            child: Text(_saving ? 'Saving…' : 'Save vault'),
           ),
         ],
       ),

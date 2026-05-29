@@ -13,6 +13,7 @@ import 'family_vault_setup_screen.dart';
 import 'influence_dashboard_screen.dart';
 import 'kudos_send_screen.dart';
 import 'love_locker_screen.dart';
+import 'prize_shop_screen.dart';
 import 'surprise_cubby_screen.dart';
 
 class BondDashboardScreen extends StatefulWidget {
@@ -35,6 +36,8 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
   FamilyVault? _vault;
   List<FamilyStreak> _streaks = const [];
   InfluenceBalance _influence = InfluenceBalance.empty;
+  int _stars = 0;
+  int _gems = 0;
   bool _loading = true;
 
   @override
@@ -45,16 +48,29 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
+    // Ensure the gamification pairing exists and bonding is enabled before any
+    // write action (vault / kudos / surprise). The backend lazily initialises
+    // the pairing on this call, preventing 403 BONDING_NOT_ENABLED when the
+    // parent later taps a quick action.
+    await _api.bondingConfig(
+      widget.pairingId,
+      parentId: widget.parentId,
+      childId: widget.childId,
+    );
     final results = await Future.wait<dynamic>([
       _api.vaultFor(widget.pairingId),
       _api.streaks(widget.pairingId),
       _api.influence(widget.parentId),
+      _api.score(widget.pairingId),
     ]);
     if (!mounted) return;
     setState(() {
       _vault = results[0] as FamilyVault?;
       _streaks = results[1] as List<FamilyStreak>;
       _influence = results[2] as InfluenceBalance;
+      final sc = results[3] as Map<String, int>;
+      _stars = sc['stars'] ?? 0;
+      _gems = sc['gems'] ?? 0;
       _loading = false;
     });
   }
@@ -62,7 +78,16 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Family Bond')),
+      appBar: AppBar(
+        title: const Text('Family Bond'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh',
+            onPressed: _load,
+          ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: _load,
         child: _loading
@@ -72,11 +97,28 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
                 children: [
                   _bondScoreCard(),
                   const SizedBox(height: 16),
+                  _scoreRow(),
+                  const SizedBox(height: 16),
                   _vaultCard(),
                   const SizedBox(height: 16),
                   _streakRow(),
                   const SizedBox(height: 20),
                   _quickActions(),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.deepPurple,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      icon: const Icon(Icons.storefront),
+                      label: const Text('Prize Shop & Requests'),
+                      onPressed: () =>
+                          _push(PrizeShopScreen(pairingId: widget.pairingId)).then((_) => _load()),
+                    ),
+                  ),
                 ],
               ),
       ),
@@ -117,6 +159,33 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
     );
   }
 
+  Widget _scoreRow() {
+    return Row(
+      children: [
+        Expanded(child: _scoreCard('⭐', 'Stars', _stars, const Color(0xFFFFF3D6))),
+        const SizedBox(width: 12),
+        Expanded(child: _scoreCard('💎', 'Gems', _gems, const Color(0xFFE3F0FF))),
+      ],
+    );
+  }
+
+  Widget _scoreCard(String emoji, String label, int value, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(16)),
+      child: Column(
+        children: [
+          Text(emoji, style: const TextStyle(fontSize: 26)),
+          const SizedBox(height: 4),
+          Text('$value',
+              style: const TextStyle(
+                  fontSize: 26, fontWeight: FontWeight.bold, color: Colors.black87)),
+          Text(label, style: const TextStyle(fontSize: 13, color: Colors.black54)),
+        ],
+      ),
+    );
+  }
+
   int _bondScore() {
     // Lightweight derived score: combines vault progress + streak counts.
     final v = _vault?.progressPct ?? 0;
@@ -150,17 +219,32 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
             Text('${v.progressPct}%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
           ]),
         ),
-        title: Text(v.realWorldReward.isEmpty ? 'Family Vault' : v.realWorldReward),
+        title: Text(v.realWorldReward.isEmpty ? 'Family Vault — tap to set a reward' : v.realWorldReward),
         subtitle: Text('${v.currentBondTokens} / ${v.targetBondTokens} BondTokens • ${v.status}'),
+        // Tapping the card always opens the setup screen so the parent can set
+        // or change the reward/target (BondTokens are preserved).
+        onTap: () => _push(FamilyVaultSetupScreen(
+          pairingId: widget.pairingId,
+          initialReward: v.realWorldReward,
+          initialDescription: v.description,
+          initialTarget: v.targetBondTokens,
+        )).then((_) => _load()),
         trailing: v.status == 'COMPLETE'
             ? ElevatedButton(
                 onPressed: () async {
-                  await _api.confirmVault(v.id);
+                  final ok = await _api.confirmVault(v.id);
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(ok
+                        ? '🎉 Reward confirmed! A fresh vault has begun.'
+                        : 'Could not confirm — please try again.'),
+                    backgroundColor: ok ? Colors.green : Colors.redAccent,
+                  ));
                   _load();
                 },
                 child: const Text('Confirm reward'),
               )
-            : null,
+            : const Icon(Icons.edit, size: 18, color: Colors.black45),
       ),
     );
   }
