@@ -451,8 +451,8 @@ class _HomeScreenState extends State<HomeScreen>
                 Expanded(
                   child: _MonitoringDashCard(
                     icon: Icons.psychology_rounded,
-                    title: 'AI Wellbeing',
-                    subtitle: 'Reports & alerts',
+                    title: 'Family Wellbeing',
+                    subtitle: 'Mood, trends & support',
                     onTap: () {
                       final pid = _profile['id'] as String?;
                       final cid = active?['id'] as String?;

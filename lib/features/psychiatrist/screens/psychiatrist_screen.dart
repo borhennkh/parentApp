@@ -1,10 +1,11 @@
-// Parent-facing AI psychiatrist UI:
-//   - Weekly report viewer (markdown summary + structured findings)
-//   - Warnings inbox (severity-coded, ack flow)
+// Parent-facing Family Wellbeing screen.
 //
-// Both pull from /api/v2/psychiatrist/*. A "Generate now" button forces
-// a fresh weekly report (calls Mistral if MISTRAL_API_KEY is set on the
-// server, otherwise the deterministic heuristic).
+//  "Now" tab     — traffic-light status, domain factors, mood timeline,
+//                  gentle nudges (with conversation starters + safety tier),
+//                  and a grounded "Ask" box.
+//  "Reports" tab — weekly digests (strengths-first).
+//
+// This is a supportive companion, not a clinical tool. No diagnoses anywhere.
 
 import 'package:flutter/material.dart';
 
@@ -12,11 +13,7 @@ import '../data/psychiatrist_api.dart';
 import '../models/psychiatrist_models.dart';
 
 class PsychiatristScreen extends StatefulWidget {
-  const PsychiatristScreen({
-    super.key,
-    required this.parentId,
-    required this.childId,
-  });
+  const PsychiatristScreen({super.key, required this.parentId, required this.childId});
   final String parentId;
   final String childId;
 
@@ -29,9 +26,12 @@ class _PsychiatristScreenState extends State<PsychiatristScreen>
   late final TabController _tab;
   final _api = PsychiatristApi();
   bool _loading = true;
+  String? _flash;
+
+  WellbeingStatus _status = WellbeingStatus.empty;
+  List<MoodPoint> _moods = const [];
   List<PsychiatristReport> _reports = const [];
   List<PsychiatristWarning> _warnings = const [];
-  String? _flash;
 
   @override
   void initState() {
@@ -49,25 +49,27 @@ class _PsychiatristScreenState extends State<PsychiatristScreen>
   Future<void> _load() async {
     setState(() => _loading = true);
     final r = await Future.wait<dynamic>([
+      _api.statusForChild(widget.childId),
+      _api.moodHistory(widget.childId, days: 21),
       _api.reportsForParent(widget.parentId),
       _api.warningsForParent(widget.parentId),
     ]);
     if (!mounted) return;
     setState(() {
-      _reports = r[0] as List<PsychiatristReport>;
-      _warnings = r[1] as List<PsychiatristWarning>;
+      _status = r[0] as WellbeingStatus;
+      _moods = r[1] as List<MoodPoint>;
+      _reports = r[2] as List<PsychiatristReport>;
+      _warnings = r[3] as List<PsychiatristWarning>;
       _loading = false;
     });
   }
 
-  Future<void> _generate() async {
-    setState(() => _flash = 'Generating report…');
-    final report = await _api.generateNow(childId: widget.childId);
-    final created = await _api.scanNow(widget.childId);
+  Future<void> _refreshAll() async {
+    setState(() => _flash = 'Refreshing…');
+    await _api.generateNow(childId: widget.childId);
+    await _api.scanNow(widget.childId);
     if (!mounted) return;
-    setState(() => _flash = report != null
-        ? 'Report ready. $created new warning(s).'
-        : 'Could not generate.');
+    setState(() => _flash = null);
     _load();
   }
 
@@ -76,15 +78,15 @@ class _PsychiatristScreenState extends State<PsychiatristScreen>
     return Scaffold(
       appBar: AppBar(
         title: const Text('Family Wellbeing'),
-        bottom: TabBar(controller: _tab, tabs: [
-          Tab(text: 'Reports (${_reports.length})'),
-          Tab(text: 'Warnings (${_warnings.length})'),
+        bottom: TabBar(controller: _tab, tabs: const [
+          Tab(text: 'Now'),
+          Tab(text: 'Reports'),
         ]),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: _loading ? null : _generate,
-            tooltip: 'Generate now',
+            tooltip: 'Refresh',
+            onPressed: _loading ? null : _refreshAll,
           ),
         ],
       ),
@@ -99,21 +101,355 @@ class _PsychiatristScreenState extends State<PsychiatristScreen>
                   child: Text(_flash!, textAlign: TextAlign.center),
                 ),
               Expanded(
-                child: TabBarView(
-                  controller: _tab,
-                  children: [
-                    _ReportsList(reports: _reports, api: _api, onSeen: _load),
-                    _WarningsList(warnings: _warnings, api: _api, onAck: _load),
-                  ],
-                ),
+                child: TabBarView(controller: _tab, children: [
+                  _NowTab(
+                    status: _status, moods: _moods, warnings: _warnings,
+                    api: _api, childId: widget.childId, onChanged: _load,
+                  ),
+                  _ReportsTab(reports: _reports, api: _api, onSeen: _load),
+                ]),
               ),
             ]),
     );
   }
 }
 
-class _ReportsList extends StatelessWidget {
-  const _ReportsList({required this.reports, required this.api, required this.onSeen});
+// ─────────────────────────────────────────────────────────────────────────
+// NOW TAB
+// ─────────────────────────────────────────────────────────────────────────
+
+class _NowTab extends StatelessWidget {
+  const _NowTab({
+    required this.status,
+    required this.moods,
+    required this.warnings,
+    required this.api,
+    required this.childId,
+    required this.onChanged,
+  });
+  final WellbeingStatus status;
+  final List<MoodPoint> moods;
+  final List<PsychiatristWarning> warnings;
+  final PsychiatristApi api;
+  final String childId;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final safety = warnings.where((w) => w.isSafety).toList();
+    final normal = warnings.where((w) => !w.isSafety).toList();
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        _statusCard(),
+        const SizedBox(height: 12),
+        if (moods.isNotEmpty) _moodTimeline(),
+        if (moods.isNotEmpty) const SizedBox(height: 12),
+        if (safety.isNotEmpty) ...[
+          for (final w in safety) _SafetyCard(w: w, api: api, onAck: onChanged),
+          const SizedBox(height: 8),
+        ],
+        const Text('Gentle observations',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        const SizedBox(height: 6),
+        if (normal.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text('All steady — nothing needs your attention right now. 💜'),
+          )
+        else
+          for (final w in normal) _NudgeCard(w: w, api: api, onAck: onChanged),
+        const SizedBox(height: 12),
+        _AskBox(api: api, childId: childId),
+      ],
+    );
+  }
+
+  Widget _statusCard() {
+    final c = _tierColor(status.tier);
+    final factors = status.topFactors;
+    return Card(
+      color: c.withOpacity(0.10),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            CircleAvatar(
+              radius: 28,
+              backgroundColor: c,
+              child: Text('${status.score}',
+                  style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(_tierLabel(status.tier),
+                    style: TextStyle(color: c, fontWeight: FontWeight.bold, fontSize: 18)),
+                const SizedBox(height: 2),
+                Text(status.headline, style: const TextStyle(color: Colors.black87)),
+              ]),
+            ),
+          ]),
+          if (factors.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8, runSpacing: 8,
+              children: factors.take(6).map((f) {
+                final m = f as Map;
+                final score = (m['score'] as num?)?.toInt();
+                final trend = m['trend'] as String?;
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Colors.black12),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text('${m['label']}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 4),
+                    Text(score == null ? '—' : '$score',
+                        style: TextStyle(fontSize: 12, color: _scoreColor(score))),
+                    const SizedBox(width: 2),
+                    Icon(_trendIcon(trend), size: 14, color: _trendColor(trend)),
+                  ]),
+                );
+              }).toList(),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Widget _moodTimeline() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: const [
+            Icon(Icons.favorite, size: 18, color: Colors.deepPurple),
+            SizedBox(width: 6),
+            Text('Mood check-ins', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          ]),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 60,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: moods.map((p) {
+                return Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                    child: Container(
+                      height: 12.0 + p.mood * 9.0,
+                      decoration: BoxDecoration(
+                        color: _moodColor(p.mood),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text('Last few weeks · taller & greener = happier',
+              style: TextStyle(fontSize: 11, color: Colors.black45)),
+        ]),
+      ),
+    );
+  }
+}
+
+class _NudgeCard extends StatelessWidget {
+  const _NudgeCard({required this.w, required this.api, required this.onAck});
+  final PsychiatristWarning w;
+  final PsychiatristApi api;
+  final VoidCallback onAck;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            CircleAvatar(radius: 14, backgroundColor: _sevColor(w.severity),
+                child: Icon(_icon(w.patternKey), color: Colors.white, size: 16)),
+            const SizedBox(width: 8),
+            Expanded(child: Text(w.title, style: const TextStyle(fontWeight: FontWeight.bold))),
+          ]),
+          const SizedBox(height: 8),
+          Text(w.message),
+          if (w.conversationStarter.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3EEFF),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Icon(Icons.chat_bubble_outline, size: 16, color: Colors.deepPurple),
+                const SizedBox(width: 6),
+                Expanded(child: Text(w.conversationStarter,
+                    style: const TextStyle(fontStyle: FontStyle.italic, color: Colors.deepPurple))),
+              ]),
+            ),
+          ],
+          if (w.suggestedAction.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.lightbulb_outline, size: 16, color: Colors.teal),
+              const SizedBox(width: 6),
+              Expanded(child: Text(w.suggestedAction, style: const TextStyle(color: Colors.teal))),
+            ]),
+          ],
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () async { await api.acknowledge(w.id); onAck(); },
+              child: const Text('Got it'),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _SafetyCard extends StatelessWidget {
+  const _SafetyCard({required this.w, required this.api, required this.onAck});
+  final PsychiatristWarning w;
+  final PsychiatristApi api;
+  final VoidCallback onAck;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: Colors.red.shade50,
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: Colors.red, width: 1.2),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.favorite, color: Colors.red),
+            const SizedBox(width: 8),
+            Expanded(child: Text(w.title,
+                style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red))),
+          ]),
+          const SizedBox(height: 8),
+          Text(w.message),
+          if (w.conversationStarter.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(w.conversationStarter,
+                style: const TextStyle(fontStyle: FontStyle.italic, color: Colors.black87)),
+          ],
+          if (w.suggestedAction.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(w.suggestedAction, style: const TextStyle(fontWeight: FontWeight.w600)),
+          ],
+          const SizedBox(height: 6),
+          const Text(
+            'This is not a diagnosis. If you are ever worried about your child\'s '
+            'safety, contact your pediatrician or local emergency / crisis line.',
+            style: TextStyle(fontSize: 12, color: Colors.black54),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () async { await api.acknowledge(w.id); onAck(); },
+              child: const Text('Understood'),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _AskBox extends StatefulWidget {
+  const _AskBox({required this.api, required this.childId});
+  final PsychiatristApi api;
+  final String childId;
+  @override
+  State<_AskBox> createState() => _AskBoxState();
+}
+
+class _AskBoxState extends State<_AskBox> {
+  final _ctrl = TextEditingController();
+  String? _answer;
+  bool _busy = false;
+
+  Future<void> _ask() async {
+    final q = _ctrl.text.trim();
+    if (q.isEmpty) return;
+    setState(() { _busy = true; _answer = null; });
+    final a = await widget.api.ask(widget.childId, q);
+    if (!mounted) return;
+    setState(() { _busy = false; _answer = a; });
+  }
+
+  @override
+  void dispose() { _ctrl.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: const Color(0xFFF6F4FF),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: const [
+            Icon(Icons.support_agent, color: Colors.deepPurple),
+            SizedBox(width: 8),
+            Text('Ask about your child', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          ]),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _ctrl,
+            decoration: const InputDecoration(
+              hintText: 'e.g. How can I help with bedtime this week?',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            minLines: 1, maxLines: 3,
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: ElevatedButton.icon(
+              onPressed: _busy ? null : _ask,
+              icon: _busy
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.send, size: 16),
+              label: const Text('Ask'),
+            ),
+          ),
+          if (_answer != null)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+              child: Text(_answer!),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// REPORTS TAB
+// ─────────────────────────────────────────────────────────────────────────
+
+class _ReportsTab extends StatelessWidget {
+  const _ReportsTab({required this.reports, required this.api, required this.onSeen});
   final List<PsychiatristReport> reports;
   final PsychiatristApi api;
   final VoidCallback onSeen;
@@ -130,159 +466,147 @@ class _ReportsList extends StatelessWidget {
           initiallyExpanded: !r.seenByParent && r == reports.first,
           leading: CircleAvatar(
             backgroundColor: _scoreColor(r.wellbeingScore),
-            child: Text(r.wellbeingScore?.toString() ?? '?',
-                style: const TextStyle(color: Colors.white)),
+            child: Text(r.wellbeingScore?.toString() ?? '?', style: const TextStyle(color: Colors.white)),
           ),
           title: Text(r.headline),
           subtitle: Text('${_d(r.weekStart)} – ${_d(r.weekEnd)}'),
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (r.strengths.isNotEmpty) ...[
+                  const Text('What\'s going well', style: TextStyle(fontWeight: FontWeight.bold)),
+                  for (final s in r.strengths)
+                    Padding(padding: const EdgeInsets.only(top: 4, bottom: 2),
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const Text('💚 '), Expanded(child: Text(s.toString())),
+                        ])),
+                  const SizedBox(height: 10),
+                ],
+                if (r.themes.isNotEmpty) ...[
+                  const Text('Gentle observations', style: TextStyle(fontWeight: FontWeight.bold)),
                   for (final t in r.themes)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.only(top: 6),
                       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Container(
-                          margin: const EdgeInsets.only(top: 6, right: 8),
-                          width: 8, height: 8,
-                          decoration: BoxDecoration(
-                            color: _severityColor((t as Map)['severity'] as String?),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        Expanded(
-                          child: RichText(
-                            text: TextSpan(
-                              style: DefaultTextStyle.of(context).style,
-                              children: [
-                                TextSpan(text: '${t['theme']}: ', style: const TextStyle(fontWeight: FontWeight.bold)),
-                                TextSpan(text: t['detail'] as String? ?? ''),
-                              ],
-                            ),
-                          ),
-                        ),
+                        Container(margin: const EdgeInsets.only(top: 6, right: 8), width: 8, height: 8,
+                            decoration: BoxDecoration(color: _sevColor((t as Map)['severity'] as String?), shape: BoxShape.circle)),
+                        Expanded(child: RichText(text: TextSpan(
+                          style: DefaultTextStyle.of(context).style,
+                          children: [
+                            TextSpan(text: '${t['theme']}: ', style: const TextStyle(fontWeight: FontWeight.bold)),
+                            TextSpan(text: t['detail'] as String? ?? ''),
+                          ]))),
                       ]),
                     ),
-                  const SizedBox(height: 8),
-                  const Text('Small steps to try', style: TextStyle(fontWeight: FontWeight.bold)),
-                  for (final a in r.actions) ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.check_box_outline_blank),
-                    title: Text(a.toString()),
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: r.seenByParent
-                          ? null
-                          : () async {
-                              await api.markReportSeen(r.id);
-                              onSeen();
-                            },
-                      child: Text(r.seenByParent ? 'Seen' : 'Mark as read'),
-                    ),
-                  ),
+                  const SizedBox(height: 10),
                 ],
-              ),
+                if (r.conversationStarters.isNotEmpty) ...[
+                  const Text('Ways to bring it up', style: TextStyle(fontWeight: FontWeight.bold)),
+                  for (final c in r.conversationStarters)
+                    Padding(padding: const EdgeInsets.only(top: 4),
+                        child: Text(c.toString(), style: const TextStyle(fontStyle: FontStyle.italic, color: Colors.deepPurple))),
+                  const SizedBox(height: 10),
+                ],
+                if (r.actions.isNotEmpty) ...[
+                  const Text('Small steps to try', style: TextStyle(fontWeight: FontWeight.bold)),
+                  for (final a in r.actions)
+                    ListTile(dense: true, contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.check_box_outline_blank), title: Text(a.toString())),
+                ],
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: r.seenByParent ? null : () async { await api.markReportSeen(r.id); onSeen(); },
+                    child: Text(r.seenByParent ? 'Seen' : 'Mark as read'),
+                  ),
+                ),
+              ]),
             ),
           ],
         ),
       )).toList(),
     );
   }
+}
 
-  String _d(DateTime t) => '${t.year}-${t.month.toString().padLeft(2,'0')}-${t.day.toString().padLeft(2,'0')}';
+// ─────────────────────────────────────────────────────────────────────────
+// Shared helpers
+// ─────────────────────────────────────────────────────────────────────────
 
-  Color _scoreColor(int? s) {
-    if (s == null) return Colors.grey;
-    if (s >= 75) return Colors.green;
-    if (s >= 50) return Colors.amber.shade700;
-    return Colors.redAccent;
-  }
+String _d(DateTime t) => '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
 
-  Color _severityColor(String? sev) {
-    switch (sev) {
-      case 'HIGH':
-      case 'CRITICAL':
-        return Colors.red;
-      case 'MEDIUM':
-        return Colors.orange;
-      case 'LOW':
-        return Colors.amber;
-      default:
-        return Colors.blue;
-    }
+Color _tierColor(String tier) {
+  switch (tier) {
+    case 'THRIVING': return Colors.green;
+    case 'STEADY': return Colors.teal;
+    case 'WATCH': return Colors.amber.shade800;
+    case 'REACH_OUT': return Colors.redAccent;
+    default: return Colors.blueGrey;
   }
 }
 
-class _WarningsList extends StatelessWidget {
-  const _WarningsList({required this.warnings, required this.api, required this.onAck});
-  final List<PsychiatristWarning> warnings;
-  final PsychiatristApi api;
-  final VoidCallback onAck;
-
-  @override
-  Widget build(BuildContext context) {
-    if (warnings.isEmpty) {
-      return const Center(child: Text('All clear — no open warnings.'));
-    }
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: warnings.map((w) => Card(
-        child: ListTile(
-          leading: CircleAvatar(
-            backgroundColor: _color(w.severity),
-            child: Icon(_icon(w.patternKey), color: Colors.white, size: 18),
-          ),
-          title: Text(w.title, style: const TextStyle(fontWeight: FontWeight.bold)),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 4),
-              Text(w.message),
-              if (w.suggestedAction.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Row(children: [
-                  const Icon(Icons.lightbulb_outline, size: 16, color: Colors.deepPurple),
-                  const SizedBox(width: 4),
-                  Expanded(child: Text(w.suggestedAction, style: const TextStyle(color: Colors.deepPurple))),
-                ]),
-              ],
-            ],
-          ),
-          trailing: TextButton(
-            onPressed: () async {
-              await api.acknowledge(w.id);
-              onAck();
-            },
-            child: const Text('Got it'),
-          ),
-        ),
-      )).toList(),
-    );
+String _tierLabel(String tier) {
+  switch (tier) {
+    case 'THRIVING': return 'Thriving';
+    case 'STEADY': return 'Steady';
+    case 'WATCH': return 'Worth a look';
+    case 'REACH_OUT': return 'Time to check in';
+    default: return tier;
   }
+}
 
-  IconData _icon(String pk) {
-    switch (pk) {
-      case 'SLEEP_DISRUPTION': return Icons.bedtime;
-      case 'GAMING_SPIKE': return Icons.sports_esports;
-      case 'EDU_ABANDONMENT': return Icons.school;
-      case 'LOW_ENGAGEMENT': return Icons.trending_down;
-      case 'BLOCKED_PERSISTENCE': return Icons.lock;
-      default: return Icons.warning;
-    }
+Color _scoreColor(int? s) {
+  if (s == null) return Colors.grey;
+  if (s >= 75) return Colors.green;
+  if (s >= 55) return Colors.amber.shade800;
+  return Colors.redAccent;
+}
+
+Color _moodColor(int m) {
+  switch (m) {
+    case 5: return Colors.green;
+    case 4: return Colors.lightGreen;
+    case 3: return Colors.amber;
+    case 2: return Colors.orange;
+    default: return Colors.redAccent;
   }
+}
 
-  Color _color(String sev) {
-    switch (sev) {
-      case 'HIGH':
-      case 'CRITICAL': return Colors.red;
-      case 'MEDIUM': return Colors.orange;
-      case 'LOW': return Colors.amber;
-      default: return Colors.blue;
-    }
+IconData _trendIcon(String? t) {
+  switch (t) {
+    case 'up': return Icons.arrow_upward;
+    case 'down': return Icons.arrow_downward;
+    default: return Icons.remove;
+  }
+}
+
+Color _trendColor(String? t) {
+  switch (t) {
+    case 'up': return Colors.green;
+    case 'down': return Colors.redAccent;
+    default: return Colors.black38;
+  }
+}
+
+Color _sevColor(String? sev) {
+  switch (sev) {
+    case 'HIGH':
+    case 'CRITICAL': return Colors.red;
+    case 'MEDIUM': return Colors.orange;
+    case 'LOW': return Colors.amber;
+    default: return Colors.blue;
+  }
+}
+
+IconData _icon(String pk) {
+  switch (pk) {
+    case 'SLEEP_DISRUPTION': return Icons.bedtime;
+    case 'GAMING_DOMINANCE': return Icons.sports_esports;
+    case 'WITHDRAWAL': return Icons.trending_down;
+    case 'CONNECTION_DROP': return Icons.favorite_border;
+    case 'MOOD_DECLINE': return Icons.sentiment_dissatisfied;
+    case 'FRUSTRATION_RISE': return Icons.lock;
+    default: return Icons.info_outline;
   }
 }

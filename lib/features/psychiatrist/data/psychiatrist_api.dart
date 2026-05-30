@@ -16,6 +16,34 @@ class PsychiatristApi {
 
   final Dio _dio;
 
+  Future<WellbeingStatus> statusForChild(String childId) async {
+    final r = await _dio.get('v2/psychiatrist/status/$childId');
+    if (r.statusCode == 200 && r.data is Map) {
+      return WellbeingStatus.fromJson(Map<String, dynamic>.from(r.data as Map));
+    }
+    return WellbeingStatus.empty;
+  }
+
+  Future<List<MoodPoint>> moodHistory(String childId, {int days = 30}) async {
+    final r = await _dio.get('v2/psychiatrist/mood/$childId',
+        queryParameters: {'days': days});
+    if (r.statusCode == 200 && r.data is List) {
+      return (r.data as List)
+          .map((e) => MoodPoint.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<String> ask(String childId, String question) async {
+    final r = await _dio.post('v2/psychiatrist/ask',
+        data: {'child_id': childId, 'question': question});
+    if (r.statusCode == 200 && r.data is Map) {
+      return ((r.data as Map)['answer'] ?? '') as String;
+    }
+    return 'Sorry, I couldn\'t answer that right now.';
+  }
+
   Future<List<PsychiatristReport>> reportsForParent(String parentId) async {
     final r = await _dio.get('v2/psychiatrist/reports/parent/$parentId');
     if (r.statusCode == 200 && r.data is List) {
