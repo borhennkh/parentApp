@@ -91,31 +91,6 @@ class BondingApi {
     return null;
   }
 
-  // Influence ---------------------------------------------------------
-  Future<InfluenceBalance> influence(String parentId) async {
-    final r = await _dio.get('v2/gamification/influence/$parentId');
-    if (r.statusCode == 200 && r.data is Map) {
-      return InfluenceBalance.fromJson(Map<String, dynamic>.from(r.data as Map));
-    }
-    return InfluenceBalance.empty;
-  }
-
-  Future<List<Superpower>> superpowers(String parentId) async {
-    final r = await _dio.get('v2/gamification/influence/superpowers/$parentId');
-    if (r.statusCode == 200 && r.data is Map) {
-      final powers = (r.data as Map)['powers'] as List? ?? const [];
-      return powers
-          .map((e) => Superpower.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
-    }
-    return const [];
-  }
-
-  Future<bool> spendSuperpower({required String parentId, required String powerType}) async {
-    final r = await _dio.post('v2/gamification/influence/spend',
-        data: {'parent_id': parentId, 'power_type': powerType});
-    return r.statusCode == 201;
-  }
 
   // Kudos -------------------------------------------------------------
   Future<bool> sendKudos({
@@ -188,9 +163,22 @@ class BondingApi {
     return const [];
   }
 
-  // Score (Stars / Gems) ---------------------------------------------
+  // Score (lifetime earned Stars / Gems) -----------------------------
   Future<Map<String, int>> score(String pairingId) async {
     final r = await _dio.get('v2/gamification/score/$pairingId');
+    if (r.statusCode == 200 && r.data is Map) {
+      final m = Map<String, dynamic>.from(r.data as Map);
+      return {
+        'stars': (m['stars'] ?? 0) as int,
+        'gems': (m['gems'] ?? 0) as int,
+      };
+    }
+    return const {'stars': 0, 'gems': 0};
+  }
+
+  // Wallet (spendable balance = earned minus shop spends) ------------
+  Future<Map<String, int>> wallet(String pairingId) async {
+    final r = await _dio.get('v2/gamification/wallet/$pairingId');
     if (r.statusCode == 200 && r.data is Map) {
       final m = Map<String, dynamic>.from(r.data as Map);
       return {

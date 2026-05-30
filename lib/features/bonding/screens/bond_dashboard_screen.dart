@@ -10,7 +10,6 @@ import '../data/bonding_api.dart';
 import '../models/bonding_models.dart';
 import 'co_adventure_create_screen.dart';
 import 'family_vault_setup_screen.dart';
-import 'influence_dashboard_screen.dart';
 import 'kudos_send_screen.dart';
 import 'love_locker_screen.dart';
 import 'prize_shop_screen.dart';
@@ -35,7 +34,6 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
   final _api = BondingApi();
   FamilyVault? _vault;
   List<FamilyStreak> _streaks = const [];
-  InfluenceBalance _influence = InfluenceBalance.empty;
   int _stars = 0;
   int _gems = 0;
   bool _loading = true;
@@ -60,15 +58,13 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
     final results = await Future.wait<dynamic>([
       _api.vaultFor(widget.pairingId),
       _api.streaks(widget.pairingId),
-      _api.influence(widget.parentId),
-      _api.score(widget.pairingId),
+      _api.wallet(widget.pairingId), // spendable balance (matches the kid's Shop)
     ]);
     if (!mounted) return;
     setState(() {
       _vault = results[0] as FamilyVault?;
       _streaks = results[1] as List<FamilyStreak>;
-      _influence = results[2] as InfluenceBalance;
-      final sc = results[3] as Map<String, int>;
+      final sc = results[2] as Map<String, int>;
       _stars = sc['stars'] ?? 0;
       _gems = sc['gems'] ?? 0;
       _loading = false;
@@ -139,12 +135,6 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
               Text('$score', style: const TextStyle(fontSize: 36, fontWeight: FontWeight.bold)),
               const SizedBox(width: 8),
               const Text('/ 100', style: TextStyle(color: Colors.black54)),
-              const Spacer(),
-              ElevatedButton.icon(
-                icon: const Icon(Icons.bolt, size: 18),
-                label: Text('${_influence.availablePoints} Influence'),
-                onPressed: () => _push(InfluenceDashboardScreen(parentId: widget.parentId)),
-              ),
             ]),
             const SizedBox(height: 6),
             LinearProgressIndicator(

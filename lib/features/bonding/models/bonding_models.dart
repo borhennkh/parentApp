@@ -30,50 +30,6 @@ class FamilyVault {
       );
 }
 
-class InfluenceBalance {
-  final int points;
-  final int spentPoints;
-  final int availablePoints;
-  final String weekOf;
-
-  const InfluenceBalance({
-    required this.points,
-    required this.spentPoints,
-    required this.availablePoints,
-    required this.weekOf,
-  });
-
-  factory InfluenceBalance.fromJson(Map<String, dynamic> j) => InfluenceBalance(
-        points: (j['points'] ?? 0) as int,
-        spentPoints: (j['spent_points'] ?? 0) as int,
-        availablePoints: (j['available_points'] ?? 0) as int,
-        weekOf: (j['week_of'] ?? '') as String,
-      );
-
-  static const empty = InfluenceBalance(points: 0, spentPoints: 0, availablePoints: 0, weekOf: '');
-}
-
-class Superpower {
-  final String powerType;
-  final int cost;
-  final bool used;
-  final bool affordable;
-
-  const Superpower({
-    required this.powerType,
-    required this.cost,
-    required this.used,
-    required this.affordable,
-  });
-
-  factory Superpower.fromJson(Map<String, dynamic> j) => Superpower(
-        powerType: j['power_type'] as String,
-        cost: (j['cost'] ?? 0) as int,
-        used: j['used'] == true,
-        affordable: j['affordable'] == true,
-      );
-}
-
 class FamilyStreak {
   final String streakType;
   final int currentCount;
