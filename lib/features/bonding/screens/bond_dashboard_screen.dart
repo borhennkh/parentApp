@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import '../data/bonding_api.dart';
 import '../models/bonding_models.dart';
 import '../widgets/bond_design.dart';
+import '../widgets/celebration_overlay.dart';
 import '../../psychiatrist/screens/psychiatrist_screen.dart';
 import 'co_adventure_create_screen.dart';
 import 'custom_tasks_screen.dart';
@@ -73,8 +74,14 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
       _api.childLevel(widget.pairingId),
     ]);
     if (!mounted) return;
+    // Detect vault transition to COMPLETE for the celebration overlay.
+    final newVault = results[0] as FamilyVault?;
+    final wasComplete = (_vault?.status == 'COMPLETE');
+    final nowComplete = (newVault?.status == 'COMPLETE');
+    final justCompletedVault = !_loading && !wasComplete && nowComplete;
+
     setState(() {
-      _vault = results[0] as FamilyVault?;
+      _vault = newVault;
       _streaks = results[1] as List<FamilyStreak>;
       final sc = results[2] as Map<String, int>;
       _stars = sc['stars'] ?? 0;
@@ -82,6 +89,20 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
       _level = results[3] as ChildLevelInfo;
       _loading = false;
     });
+
+    if (justCompletedVault) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          showCelebration(
+            context,
+            emoji: '🏆',
+            title: 'Vault complete!',
+            subtitle:
+                'Your family filled the BondTokens — time to celebrate the reward together!',
+          );
+        }
+      });
+    }
   }
 
   Future<T?> _push<T>(Widget w) =>
