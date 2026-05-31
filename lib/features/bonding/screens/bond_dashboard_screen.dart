@@ -9,7 +9,9 @@ import 'package:flutter/material.dart';
 import '../data/bonding_api.dart';
 import '../models/bonding_models.dart';
 import 'co_adventure_create_screen.dart';
+import 'custom_tasks_screen.dart';
 import 'family_vault_setup_screen.dart';
+import 'weekly_summary_card.dart';
 import 'kudos_send_screen.dart';
 import 'love_locker_screen.dart';
 import 'prize_shop_screen.dart';
@@ -95,6 +97,8 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
                   const SizedBox(height: 16),
                   _scoreRow(),
                   const SizedBox(height: 16),
+                  WeeklySummaryCard(pairingId: widget.pairingId),
+                  const SizedBox(height: 16),
                   _vaultCard(),
                   const SizedBox(height: 16),
                   _streakRow(),
@@ -113,6 +117,21 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
                       label: const Text('Prize Shop & Requests'),
                       onPressed: () =>
                           _push(PrizeShopScreen(pairingId: widget.pairingId)).then((_) => _load()),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.deepPurple,
+                        side: const BorderSide(color: Colors.deepPurple),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      icon: const Icon(Icons.checklist_rtl),
+                      label: const Text('Custom Tasks'),
+                      onPressed: () =>
+                          _push(CustomTasksScreen(pairingId: widget.pairingId)),
                     ),
                   ),
                 ],

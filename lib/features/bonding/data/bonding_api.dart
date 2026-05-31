@@ -293,5 +293,94 @@ class BondingApi {
     }
     return null;
   }
+
+  // ── Child level (Tier 2 / Phase F) ─────────────────────────────────────
+  Future<ChildLevelInfo> childLevel(String pairingId) async {
+    final r = await _dio.get('v2/gamification/level/$pairingId');
+    if (r.statusCode == 200 && r.data is Map) {
+      return ChildLevelInfo.fromJson(Map<String, dynamic>.from(r.data as Map));
+    }
+    return ChildLevelInfo.empty();
+  }
+
+  // ── Achievements (Tier 2 / Phase G) ────────────────────────────────────
+  Future<List<AchievementBadge>> childAchievements(String pairingId) async {
+    final r = await _dio.get('v2/gamification/achievements/$pairingId');
+    if (r.statusCode == 200 && r.data is Map) {
+      final list = (r.data as Map)['achievements'] as List? ?? const [];
+      return list
+          .map((e) => AchievementBadge.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    return const <AchievementBadge>[];
+  }
+
+  // ── Custom tasks (Tier 3 / Phase M) — parent side CRUD ─────────────────
+  Future<List<CustomTaskItem>> customTasks(String pairingId, {bool includeInactive = false}) async {
+    final r = await _dio.get(
+      'v2/gamification/custom-tasks/$pairingId',
+      queryParameters: includeInactive ? {'include_inactive': 1} : null,
+    );
+    if (r.statusCode == 200 && r.data is Map) {
+      final list = (r.data as Map)['tasks'] as List? ?? const [];
+      return list
+          .map((e) => CustomTaskItem.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    return const <CustomTaskItem>[];
+  }
+
+  Future<Map<String, dynamic>> createCustomTask({
+    required String pairingId,
+    required String name,
+    int rewardStars = 5,
+    int rewardGems = 0,
+    String frequency = 'DAILY',
+    String description = '',
+    String emoji = '✅',
+  }) async {
+    final r = await _dio.post('v2/gamification/custom-tasks', data: {
+      'pairing_id': pairingId,
+      'name': name,
+      'reward_stars': rewardStars,
+      'reward_gems': rewardGems,
+      'frequency': frequency,
+      'description': description,
+      'emoji': emoji,
+    });
+    if ((r.statusCode == 200 || r.statusCode == 201) && r.data is Map) {
+      return Map<String, dynamic>.from(r.data as Map);
+    }
+    return {'detail': (r.data is Map) ? (r.data as Map)['detail'] : 'error'};
+  }
+
+  Future<void> deactivateCustomTask(String taskId) async {
+    await _dio.post('v2/gamification/custom-tasks/$taskId/deactivate');
+  }
+
+  // ── Weekly family summary (Tier 3 / Phase N) ───────────────────────────
+  Future<WeeklySummary> weeklySummary(String pairingId) async {
+    final r = await _dio.get('v2/gamification/summary/week/$pairingId');
+    if (r.statusCode == 200 && r.data is Map) {
+      return WeeklySummary.fromJson(Map<String, dynamic>.from(r.data as Map));
+    }
+    return WeeklySummary.empty();
+  }
+
+  // ── Push token registration (Tier 3 / Phase O) ─────────────────────────
+  Future<bool> registerPushToken({
+    required String ownerId,
+    required String ownerRole, // 'PARENT' | 'CHILD'
+    required String token,
+    String platform = 'ANDROID',
+  }) async {
+    final r = await _dio.post('v2/gamification/push/devices', data: {
+      'owner_id': ownerId,
+      'owner_role': ownerRole,
+      'token': token,
+      'platform': platform,
+    });
+    return r.statusCode == 200 || r.statusCode == 201;
+  }
 }
 
