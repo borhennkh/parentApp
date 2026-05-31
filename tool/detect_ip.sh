@@ -26,17 +26,20 @@ fi
 KEYCLOAK_URL="http://${IP}:8080"
 BACKEND_URL="http://${IP}:3000"
 DJANGO_URL="http://${IP}:8000/api"
+STORYTELLER_URL="http://${IP}:3001"
 
 cat > "${ROOT}/.flutter-define.json" <<EOF
 {
-  "KEYCLOAK_BASE_URL": "${KEYCLOAK_URL}",
-  "BACKEND_BASE_URL":  "${BACKEND_URL}",
-  "DJANGO_BASE_URL":   "${DJANGO_URL}"
+  "KEYCLOAK_BASE_URL":    "${KEYCLOAK_URL}",
+  "BACKEND_BASE_URL":     "${BACKEND_URL}",
+  "DJANGO_BASE_URL":      "${DJANGO_URL}",
+  "STORYTELLER_BASE_URL": "${STORYTELLER_URL}"
 }
 EOF
 
-echo "✔  IP detected  : $IP"
-echo "✔  Keycloak URL : $KEYCLOAK_URL"
-echo "✔  Backend URL  : $BACKEND_URL"
-echo "✔  Django URL   : $DJANGO_URL"
-echo "✔  Written to   : .flutter-define.json"
+echo "✔  IP detected     : $IP"
+echo "✔  Keycloak URL    : $KEYCLOAK_URL"
+echo "✔  Backend URL     : $BACKEND_URL"
+echo "✔  Django URL      : $DJANGO_URL"
+echo "✔  Storyteller URL : $STORYTELLER_URL"
+echo "✔  Written to      : .flutter-define.json"

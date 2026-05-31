@@ -6,7 +6,8 @@ import 'onboarding_page_10.dart';
 import 'models/onboarding_data.dart';
 import 'widgets/selection_question_screen.dart';
 import 'widgets/info_screen.dart';
-import '../home_screen.dart';
+import '../main_shell.dart';
+import '../../widgets/toast.dart';
 
 class OnboardingController extends StatefulWidget {
   const OnboardingController({super.key});
@@ -83,14 +84,12 @@ class _OnboardingControllerState extends State<OnboardingController> {
 
       if (mounted) {
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (context) => HomeScreen(parentProfile: profile)),
+          MaterialPageRoute(builder: (context) => MainShell(parentProfile: profile)),
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error completing onboarding: $e')),
-        );
+        AppToast.error(context, 'Error completing onboarding: $e');
       }
     }
   }

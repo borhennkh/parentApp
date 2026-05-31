@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../models/child_profile.dart';
 import '../../services/child_service.dart';
+import '../../widgets/toast.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -40,7 +41,6 @@ class _LinkDeviceScreenState extends State<LinkDeviceScreen>
   late final Animation<double>   _tabFade;
 
   double _buttonScale = 1.0;
-  OverlayEntry? _toastEntry;
 
   String? _code;
   String? _sessionId;
@@ -86,7 +86,6 @@ class _LinkDeviceScreenState extends State<LinkDeviceScreen>
     _pollTimer?.cancel();
     _entryCtrl.dispose();
     _tabCtrl.dispose();
-    _toastEntry?.remove();
     super.dispose();
   }
 
@@ -195,21 +194,7 @@ class _LinkDeviceScreenState extends State<LinkDeviceScreen>
     if (_code == null) return;
     HapticFeedback.lightImpact();
     Clipboard.setData(ClipboardData(text: _code!));
-    _showToast('Code copied');
-  }
-
-  void _showToast(String message) {
-    _toastEntry?.remove();
-    _toastEntry = OverlayEntry(
-      builder: (_) => _Toast(
-        message: message,
-        onDone: () {
-          _toastEntry?.remove();
-          _toastEntry = null;
-        },
-      ),
-    );
-    Overlay.of(context).insert(_toastEntry!);
+    AppToast.info(context, 'Code copied');
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────
@@ -708,79 +693,3 @@ class _LinkDeviceScreenState extends State<LinkDeviceScreen>
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Toast overlay
-// ─────────────────────────────────────────────────────────────────────────────
-class _Toast extends StatefulWidget {
-  final String message;
-  final VoidCallback onDone;
-
-  const _Toast({required this.message, required this.onDone});
-
-  @override
-  State<_Toast> createState() => _ToastState();
-}
-
-class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  late final Animation<double> _fade;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 180),
-    );
-    _fade = CurvedAnimation(parent: _ctrl, curve: Curves.easeOut);
-    _ctrl.forward();
-
-    Future.delayed(const Duration(milliseconds: 1500), () async {
-      if (mounted) await _ctrl.reverse();
-      widget.onDone();
-    });
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Positioned(
-      bottom: 80,
-      left: 0,
-      right: 0,
-      child: FadeTransition(
-        opacity: _fade,
-        child: Center(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
-            decoration: BoxDecoration(
-              color: const Color(0xFF2D1B69).withOpacity(0.92),
-              borderRadius: BorderRadius.circular(24),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.check_circle_rounded,
-                    size: 14, color: Colors.white),
-                const SizedBox(width: 7),
-                Text(
-                  widget.message,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.white,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}

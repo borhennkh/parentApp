@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -5,15 +6,100 @@ import 'package:flutter/services.dart';
 
 import '../../services/monitoring_service.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/confirm_sheet.dart';
+import '../../widgets/skeleton.dart';
 import 'widgets/app_control_item.dart';
 import 'widgets/app_state_sheets.dart';
 import 'widgets/block_decision_sheet.dart';
 import 'widgets/common.dart';
 import 'widgets/routines_strip.dart';
+import 'screen_time_screen.dart';
 
-/// App Usage — INTERACTIVE control dashboard. Parents see what's used, who
-/// dominates the day, and block/unblock quickly (per app or per category).
-/// Reports live in a separate screen; nothing here mirrors that insight view.
+// ── Filter / sort enums ──────────────────────────────────────────────────────
+
+enum _FilterTab { all, blocked, limited, allowed }
+
+enum _SortMode { mostUsed, alphabetical, status }
+
+// ── Template mode definitions ────────────────────────────────────────────────
+
+class _TemplateDef {
+  final String name;
+  final String emoji;
+  final String subtitle;
+  final Color color;
+  // category name → 'BLOCKED' | 'LIMITED'. Missing = ALLOWED (server resets).
+  final Map<String, String> categoryRules;
+
+  const _TemplateDef({
+    required this.name,
+    required this.emoji,
+    required this.subtitle,
+    required this.color,
+    required this.categoryRules,
+  });
+}
+
+const _kTemplates = [
+  _TemplateDef(
+    name: 'Study',
+    emoji: '📚',
+    subtitle: 'Games & social blocked',
+    color: Color(0xFF4CAF50),
+    categoryRules: {
+      'Games': 'BLOCKED',
+      'Social': 'BLOCKED',
+      'Entertainment': 'BLOCKED',
+    },
+  ),
+  _TemplateDef(
+    name: 'Bedtime',
+    emoji: '🌙',
+    subtitle: 'Only calls allowed',
+    color: Color(0xFF3F51B5),
+    categoryRules: {
+      'Games': 'BLOCKED',
+      'Social': 'BLOCKED',
+      'Entertainment': 'BLOCKED',
+      'Education': 'BLOCKED',
+      'Other': 'BLOCKED',
+    },
+  ),
+  _TemplateDef(
+    name: 'Free Time',
+    emoji: '🎉',
+    subtitle: 'No restrictions',
+    color: Color(0xFFFF9800),
+    categoryRules: {},
+  ),
+  _TemplateDef(
+    name: 'Family',
+    emoji: '👨‍👩‍👧',
+    subtitle: 'Games & entertainment off',
+    color: Color(0xFFE91E63),
+    categoryRules: {
+      'Games': 'BLOCKED',
+      'Entertainment': 'BLOCKED',
+    },
+  ),
+  _TemplateDef(
+    name: 'School',
+    emoji: '🏫',
+    subtitle: 'Education only',
+    color: Color(0xFF9C27B0),
+    categoryRules: {
+      'Games': 'BLOCKED',
+      'Social': 'BLOCKED',
+      'Entertainment': 'BLOCKED',
+      'Other': 'BLOCKED',
+    },
+  ),
+];
+
+// ── Screen ───────────────────────────────────────────────────────────────────
+
+/// App Usage — interactive control dashboard. Parents see what's installed,
+/// block/limit per app, apply quick-mode templates, and manage saved routines.
 class AppUsageScreen extends StatefulWidget {
   final String parentId;
   final String childName;
@@ -41,6 +127,14 @@ class _AppUsageScreenState extends State<AppUsageScreen>
   String _query = '';
   List<Routine> _routines = const [];
   String _applyingRoutineId = '';
+  bool _applyingTemplate = false;
+
+  _FilterTab _activeFilter = _FilterTab.all;
+  _SortMode _sortMode = _SortMode.mostUsed;
+
+  String? _feedbackMsg;
+  bool _feedbackIsError = false;
+  Timer? _feedbackTimer;
 
   late final AnimationController _fadeCtrl;
   late final Animation<double> _fadeAnim;
@@ -58,10 +152,13 @@ class _AppUsageScreenState extends State<AppUsageScreen>
 
   @override
   void dispose() {
+    _feedbackTimer?.cancel();
     _fadeCtrl.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
+
+  // ── Data loading ──────────────────────────────────────────────────────────
 
   Future<void> _bootstrap() async {
     final list = await _svc.fetchDevices(widget.parentId);
@@ -84,8 +181,6 @@ class _AppUsageScreenState extends State<AppUsageScreen>
     }
     setState(() => _loading = true);
     _fadeCtrl.reset();
-    // Routines + app detail pulled in parallel — neither depends on the other
-    // and both are small responses, so the wait is whichever finishes last.
     final results = await Future.wait([
       _svc.fetchAppUsageDetail(dev.deviceId),
       _svc.fetchRoutines(dev.deviceId),
@@ -93,18 +188,112 @@ class _AppUsageScreenState extends State<AppUsageScreen>
     if (!mounted) return;
     setState(() {
       _detail = results[0] as AppUsageDetailPayload?;
-      _routines = (results[1] as List<Routine>);
+      _routines = results[1] as List<Routine>;
       _loading = false;
     });
     _fadeCtrl.forward();
   }
 
-  // ── Routine handlers (Layer 3) ─────────────────────────────────────────
+  // ── Optimistic full-state update ─────────────────────────────────────────
 
-  /// Build the rules payload for "save current state as routine" — every
-  /// non-Allowed app on the device becomes a rule. Apps that are already
-  /// Allowed don't need to be stored (they'll be reset by the full-state
-  /// apply on the server).
+  /// Immediately patches `_detail` to reflect [rules] without waiting for the
+  /// child device to process the BLOCK/UNBLOCK commands. The server accepted
+  /// the rules so the parent should see the intended state right away — the
+  /// child's processing is async (30-second poll) and shouldn't delay feedback.
+  void _optimisticApplyRules(List<Map<String, dynamic>> rules) {
+    if (_detail == null) return;
+    final ruleMap = <String, String>{};
+    for (final r in rules) {
+      final pkg = r['package_name'] as String? ?? '';
+      final state = (r['state'] as String? ?? 'ALLOWED').toUpperCase();
+      if (pkg.isNotEmpty) ruleMap[pkg] = state;
+    }
+    final updated = _detail!.apps.map((a) {
+      final newState = ruleMap[a.packageName];
+      if (newState == null) {
+        // Not in rules → full-state reset to ALLOWED
+        return a.copyWith(isBlocked: false, state: 'ALLOWED', blockReason: '', clearLimit: true);
+      }
+      if (newState == 'BLOCKED') {
+        return a.copyWith(isBlocked: true, state: 'BLOCKED', clearLimit: true);
+      }
+      if (newState == 'LIMITED') {
+        final rule = rules.firstWhere((r) => r['package_name'] == a.packageName, orElse: () => {});
+        return a.copyWith(
+          isBlocked: false,
+          state: 'LIMITED',
+          blockReason: '',
+          limitMinutes: rule['daily_minutes'] as int?,
+          allowedStartHour: rule['allowed_start_hour'] as int?,
+          allowedEndHour: rule['allowed_end_hour'] as int?,
+        );
+      }
+      return a.copyWith(isBlocked: false, state: 'ALLOWED', blockReason: '', clearLimit: true);
+    }).toList();
+    setState(() => _detail = AppUsageDetailPayload(apps: updated));
+  }
+
+  // ── Feedback banner ───────────────────────────────────────────────────────
+
+  void _showFeedback(String msg, {bool isError = false}) {
+    _feedbackTimer?.cancel();
+    setState(() {
+      _feedbackMsg = msg;
+      _feedbackIsError = isError;
+    });
+    _feedbackTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _feedbackMsg = null);
+    });
+  }
+
+  // ── Template modes ────────────────────────────────────────────────────────
+
+  List<Map<String, dynamic>> _generateTemplateRules(_TemplateDef t) {
+    if (t.categoryRules.isEmpty) return [];
+    final rules = <Map<String, dynamic>>[];
+    for (final app in _detail?.apps ?? const <AppUsageEntry>[]) {
+      final state = t.categoryRules[app.category];
+      if (state == null) continue;
+      rules.add({
+        'package_name': app.packageName,
+        'app_name': app.appName,
+        'state': state,
+      });
+    }
+    return rules;
+  }
+
+  Future<void> _applyTemplate(_TemplateDef t) async {
+    final dev = _device;
+    if (dev == null || _applyingTemplate) return;
+
+    final ok = await ConfirmSheet.show(
+      context,
+      icon: Icons.tune_rounded,
+      iconColor: t.color,
+      title: 'Apply ${t.emoji} ${t.name}?',
+      description: '${t.subtitle}. This overwrites current restrictions.',
+      confirmLabel: 'Apply',
+      confirmColor: t.color,
+    );
+    if (!mounted || !ok) return;
+
+    HapticFeedback.mediumImpact();
+    setState(() => _applyingTemplate = true);
+    final rules = _generateTemplateRules(t);
+    final success = await _svc.applyRules(deviceId: dev.deviceId, rules: rules);
+    if (!mounted) return;
+    setState(() => _applyingTemplate = false);
+    if (!success) {
+      _showFeedback('Could not apply ${t.name} mode.', isError: true);
+      return;
+    }
+    _optimisticApplyRules(rules);
+    _showFeedback('${t.emoji} ${t.name} mode applied!');
+  }
+
+  // ── Routine handlers ──────────────────────────────────────────────────────
+
   List<Map<String, dynamic>> _snapshotCurrentRules() {
     final apps = _detail?.apps ?? const <AppUsageEntry>[];
     final rules = <Map<String, dynamic>>[];
@@ -147,22 +336,11 @@ class _AppUsageScreenState extends State<AppUsageScreen>
     if (!mounted) return;
     setState(() => _applyingRoutineId = '');
     if (!success) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not apply routine.')),
-      );
+      _showFeedback('Could not apply routine.', isError: true);
       return;
     }
-    // Full state change on the server — pull a fresh snapshot rather than
-    // try to patch individual rows. Cleaner and guarantees we're showing
-    // whatever the server actually committed.
-    await _reload();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Applied "${r.name}"'),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    _optimisticApplyRules(r.rules.cast<Map<String, dynamic>>());
+    _showFeedback('Applied "${r.name}"');
   }
 
   Future<void> _onSaveCurrentRoutine() async {
@@ -179,12 +357,9 @@ class _AppUsageScreenState extends State<AppUsageScreen>
     );
     if (!mounted) return;
     if (saved == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save routine.')),
-      );
+      _showFeedback('Could not save routine.', isError: true);
       return;
     }
-    // Merge-or-replace locally so the strip updates without a round-trip.
     setState(() {
       final i = _routines.indexWhere((r) => r.id == saved.id);
       final next = List<Routine>.from(_routines);
@@ -196,38 +371,34 @@ class _AppUsageScreenState extends State<AppUsageScreen>
       }
       _routines = next;
     });
+    _showFeedback('Routine "$name" saved!');
   }
 
-  Future<void> _onManageRoutines() async {
-    await showManageRoutinesSheet(
+  Future<void> _onDeleteRoutine(Routine r) async {
+    final dev = _device;
+    if (dev == null) return;
+    final ok = await ConfirmSheet.show(
       context,
-      routines: _routines,
-      onDelete: (r) async {
-        final dev = _device;
-        if (dev == null) return;
-        final ok = await _svc.deleteRoutine(
-          deviceId: dev.deviceId,
-          routineId: r.id,
-        );
-        if (!mounted) return;
-        if (ok) {
-          setState(() {
-            _routines = _routines.where((x) => x.id != r.id).toList();
-          });
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not delete routine.')),
-          );
-        }
-      },
+      icon: Icons.delete_outline_rounded,
+      iconColor: AppColors.softRed,
+      title: 'Delete "${r.name}"?',
+      description: 'This routine will be removed. Applied rules stay as-is.',
+      confirmLabel: 'Delete',
+      isDestructive: true,
     );
+    if (!mounted || !ok) return;
+    final success = await _svc.deleteRoutine(deviceId: dev.deviceId, routineId: r.id);
+    if (!mounted) return;
+    if (success) {
+      setState(() => _routines = _routines.where((x) => x.id != r.id).toList());
+      _showFeedback('Routine deleted.');
+    } else {
+      _showFeedback('Could not delete routine.', isError: true);
+    }
   }
 
-  /// Layer 2 entry point for changing an app's state. Opens the State Picker,
-  /// then routes into the state-specific sub-sheet (reason / set-limits) and
-  /// fans out the necessary backend calls (BLOCK/UNBLOCK + upsertLimit/
-  /// clearLimit). All transitions are atomic from the user's perspective: the
-  /// togglingPkg lock is only set once the parent has fully committed.
+  // ── Per-app state change ──────────────────────────────────────────────────
+
   Future<void> _changeState(AppUsageEntry app) async {
     final dev = _device;
     if (dev == null || _togglingPkg == app.packageName) return;
@@ -266,9 +437,6 @@ class _AppUsageScreenState extends State<AppUsageScreen>
       if (cfg == null || cfg.isEmpty) return;
       limitConfig = cfg;
     } else {
-      // Allowed: light confirmation only when leaving Blocked, mirroring
-      // Layer 1. Going from Limited → Allowed is a small change so we skip
-      // the prompt and just commit.
       if (current == AppState.blocked) {
         final ok = await showUnblockConfirmSheet(
           context,
@@ -299,16 +467,64 @@ class _AppUsageScreenState extends State<AppUsageScreen>
         limit: limitConfig,
       );
     } else if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save change. Is the server running?')),
-      );
+      _showFeedback('Could not save change. Is the server running?', isError: true);
     }
     setState(() => _togglingPkg = '');
   }
 
-  /// Issues whatever sequence of backend writes is needed to land on [to]
-  /// from [from]. Returns true only if every required call succeeded — a
-  /// partial failure surfaces a snack and leaves the optimistic UI alone.
+  // ── Quick swipe actions ───────────────────────────────────────────────────
+
+  Future<void> _quickBlock(AppUsageEntry app) async {
+    final dev = _device;
+    if (dev == null || _togglingPkg == app.packageName) return;
+    final current = appStateOf(app);
+    if (current == AppState.blocked) return;
+
+    setState(() => _togglingPkg = app.packageName);
+    bool ok = true;
+    if (current == AppState.limited) {
+      ok = await _svc.clearLimit(deviceId: dev.deviceId, packageName: app.packageName);
+    }
+    if (ok) {
+      ok = await _svc.createCommand(
+        deviceId: dev.deviceId,
+        type: 'BLOCK',
+        packageName: app.packageName,
+        appName: app.appName,
+      );
+    }
+    if (!mounted) return;
+    if (ok) {
+      _patchAppState(packageName: app.packageName, to: AppState.blocked, reason: '', limit: null);
+      _showFeedback('${app.appName} blocked');
+    } else {
+      _showFeedback('Could not block ${app.appName}', isError: true);
+    }
+    setState(() => _togglingPkg = '');
+  }
+
+  Future<void> _quickUnblock(AppUsageEntry app) async {
+    final dev = _device;
+    if (dev == null || _togglingPkg == app.packageName) return;
+    if (appStateOf(app) != AppState.blocked) return;
+
+    setState(() => _togglingPkg = app.packageName);
+    final ok = await _svc.createCommand(
+      deviceId: dev.deviceId,
+      type: 'UNBLOCK',
+      packageName: app.packageName,
+      appName: app.appName,
+    );
+    if (!mounted) return;
+    if (ok) {
+      _patchAppState(packageName: app.packageName, to: AppState.allowed, reason: '', limit: null);
+      _showFeedback('${app.appName} unblocked');
+    } else {
+      _showFeedback('Could not unblock ${app.appName}', isError: true);
+    }
+    setState(() => _togglingPkg = '');
+  }
+
   Future<bool> _commitStateChange({
     required DjangoDevice dev,
     required AppUsageEntry app,
@@ -319,8 +535,6 @@ class _AppUsageScreenState extends State<AppUsageScreen>
   }) async {
     final svc = _svc;
     bool ok = true;
-    // Drop limit row first when leaving LIMITED so a half-applied transition
-    // can't leave the device thinking "still limited".
     if (from == AppState.limited && to != AppState.limited) {
       ok = ok && await svc.clearLimit(
         deviceId: dev.deviceId,
@@ -345,8 +559,6 @@ class _AppUsageScreenState extends State<AppUsageScreen>
         reason: reason,
       );
     } else if (to == AppState.limited) {
-      // If the app is currently blocked, lift the block so the limit can take
-      // effect. Order matters: UNBLOCK first, then upsert the limit.
       if (from == AppState.blocked) {
         ok = ok && await svc.createCommand(
           deviceId: dev.deviceId,
@@ -377,19 +589,9 @@ class _AppUsageScreenState extends State<AppUsageScreen>
       if (a.packageName != packageName) return a;
       switch (to) {
         case AppState.allowed:
-          return a.copyWith(
-            isBlocked: false,
-            state: 'ALLOWED',
-            blockReason: '',
-            clearLimit: true,
-          );
+          return a.copyWith(isBlocked: false, state: 'ALLOWED', blockReason: '', clearLimit: true);
         case AppState.blocked:
-          return a.copyWith(
-            isBlocked: true,
-            state: 'BLOCKED',
-            blockReason: reason,
-            clearLimit: true,
-          );
+          return a.copyWith(isBlocked: true, state: 'BLOCKED', blockReason: reason, clearLimit: true);
         case AppState.limited:
           return a.copyWith(
             isBlocked: false,
@@ -404,15 +606,12 @@ class _AppUsageScreenState extends State<AppUsageScreen>
     setState(() => _detail = AppUsageDetailPayload(apps: updated));
   }
 
-  /// Block or unblock every app in a category at once. Optimistic update:
-  /// we patch state locally after each command resolves. Any individual
-  /// failure surfaces as a snack; the rest keep going so one bad command
-  /// doesn't stall the batch.
+  // ── Bulk category toggle ──────────────────────────────────────────────────
+
   Future<void> _bulkToggleCategory(String category, bool block) async {
     final dev = _device;
     final detail = _detail;
-    if (dev == null || detail == null) return;
-    if (_bulkingCategory.isNotEmpty) return;
+    if (dev == null || detail == null || _bulkingCategory.isNotEmpty) return;
 
     final targets = detail.apps
         .where((a) => a.category == category && a.isBlocked != block)
@@ -455,39 +654,62 @@ class _AppUsageScreenState extends State<AppUsageScreen>
     final msg = failures == 0
         ? '${targets.length} $category apps $verb'
         : '${targets.length - failures} $verb, $failures failed';
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
-    );
+    _showFeedback(msg, isError: failures > 0);
   }
 
   Future<bool> _confirmBulk(String category, bool block, int count) async {
     final verb = block ? 'Block' : 'Unblock';
     final color = block ? AppColors.softRed : kAllowedGreen;
-    final res = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text('$verb all $category apps?'),
-        content: Text(
-          block
-              ? 'This will block $count apps in $category. You can undo anytime.'
-              : 'This will unblock $count apps in $category.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: color),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(verb),
-          ),
-        ],
-      ),
+    return ConfirmSheet.show(
+      context,
+      icon: block ? Icons.block_rounded : Icons.check_circle_outline_rounded,
+      iconColor: color,
+      title: '$verb all $category apps?',
+      description: block
+          ? 'This will block $count apps in $category. You can undo anytime.'
+          : 'This will unblock $count apps in $category.',
+      confirmLabel: verb,
+      confirmColor: color,
+      isDestructive: block,
     );
-    return res == true;
   }
+
+  // ── Filter & sort ─────────────────────────────────────────────────────────
+
+  List<AppUsageEntry> _applyFilterAndSort(List<AppUsageEntry> apps) {
+    var result = _query.isEmpty
+        ? List<AppUsageEntry>.from(apps)
+        : apps
+            .where((a) =>
+                a.appName.toLowerCase().contains(_query) ||
+                a.category.toLowerCase().contains(_query))
+            .toList();
+
+    switch (_activeFilter) {
+      case _FilterTab.blocked:
+        result = result.where((a) => a.state == 'BLOCKED').toList();
+      case _FilterTab.limited:
+        result = result.where((a) => a.state == 'LIMITED').toList();
+      case _FilterTab.allowed:
+        result = result.where((a) => a.state == 'ALLOWED').toList();
+      case _FilterTab.all:
+        break;
+    }
+
+    switch (_sortMode) {
+      case _SortMode.mostUsed:
+        result.sort((a, b) => b.timeMs.compareTo(a.timeMs));
+      case _SortMode.alphabetical:
+        result.sort((a, b) => a.appName.toLowerCase().compareTo(b.appName.toLowerCase()));
+      case _SortMode.status:
+        int order(String s) => s == 'BLOCKED' ? 0 : s == 'LIMITED' ? 1 : 2;
+        result.sort((a, b) => order(a.state).compareTo(order(b.state)));
+    }
+
+    return result;
+  }
+
+  // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -518,12 +740,7 @@ class _AppUsageScreenState extends State<AppUsageScreen>
         ],
       ),
       body: _loading
-          ? const Center(
-              child: CircularProgressIndicator(
-                color: AppColors.deepPurple,
-                strokeWidth: 2.5,
-              ),
-            )
+          ? const ControlsSkeleton()
           : _device == null
               ? const NoDeviceView()
               : FadeTransition(
@@ -538,8 +755,9 @@ class _AppUsageScreenState extends State<AppUsageScreen>
   }
 
   Widget _buildBody() {
-    final apps = _detail?.apps ?? const [];
-    if (apps.isEmpty) {
+    final allApps = _detail?.apps ?? const <AppUsageEntry>[];
+
+    if (allApps.isEmpty) {
       return ListView(
         padding: const EdgeInsets.all(40),
         children: const [
@@ -559,80 +777,60 @@ class _AppUsageScreenState extends State<AppUsageScreen>
           Text(
             'Make sure the child device is online and has synced at least once.',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13,
-              color: AppColors.secondaryText,
-              height: 1.4,
-            ),
+            style: TextStyle(fontSize: 13, color: AppColors.secondaryText, height: 1.4),
           ),
         ],
       );
     }
 
     final children = <Widget>[
-      _PremiumSummary(apps: apps),
-      const SizedBox(height: 14),
-      // Routines strip: sits above the app list so switching rule sets is
-      // one tap from the parent's primary working surface. Hidden while
-      // searching — once the parent has narrowed focus, the strip would
-      // steal space from their results.
+      _buildFeedbackBanner(),
+      _ScreenTimeCard(
+        parentId: widget.parentId,
+        childName: widget.childName,
+        device: _device,
+        onTap: () {
+          if (_device == null) return;
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ScreenTimeScreen(
+                parentId: widget.parentId,
+                childName: widget.childName,
+              ),
+            ),
+          );
+        },
+      ),
+      const SizedBox(height: 16),
+      _PremiumSummary(apps: allApps),
+      const SizedBox(height: 16),
       if (_query.isEmpty) ...[
-        RoutinesStrip(
-          routines: _routines,
-          applyingRoutineId:
-              _applyingRoutineId.isEmpty ? null : _applyingRoutineId,
-          onSaveCurrent: _onSaveCurrentRoutine,
-          onManage: _onManageRoutines,
-          onApply: _onApplyRoutine,
-        ),
-        const SizedBox(height: 14),
+        _buildTemplateSection(),
+        _buildRoutinesSection(),
       ],
       _SearchField(
         controller: _searchCtrl,
         onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
       ),
-      const SizedBox(height: 20),
+      const SizedBox(height: 12),
+      _buildFilterBar(allApps),
+      const SizedBox(height: 16),
     ];
 
-    // Most Used (top 3 by time). Hidden while searching — user has already
-    // narrowed focus, so the hero would distract.
-    if (_query.isEmpty) {
-      final topUsed = [...apps]
-        ..sort((a, b) => b.timeMs.compareTo(a.timeMs));
-      final top = topUsed.where((a) => a.timeMs > 0).take(3).toList();
-      if (top.isNotEmpty) {
-        children.addAll([
-          const _SectionLabel(
-              label: 'MOST USED TODAY',
-              icon: Icons.local_fire_department_rounded),
-          const SizedBox(height: 10),
-          _MostUsedCard(
-            apps: top,
-            togglingPackage: _togglingPkg,
-            disabled: _bulkingCategory.isNotEmpty,
-            onTapState: _changeState,
-          ),
-          const SizedBox(height: 24),
-        ]);
-      }
-    }
+    final filtered = _applyFilterAndSort(allApps);
 
-    final filtered = _query.isEmpty
-        ? apps
-        : apps
-            .where((a) =>
-                a.appName.toLowerCase().contains(_query) ||
-                a.category.toLowerCase().contains(_query))
-            .toList();
+    final bool useDefaultView = _activeFilter == _FilterTab.all &&
+        _query.isEmpty &&
+        _sortMode == _SortMode.mostUsed;
 
     if (filtered.isEmpty) {
       children.addAll([
         const SizedBox(height: 40),
-        const Icon(Icons.search_off_rounded,
-            size: 40, color: AppColors.secondaryText),
+        const Icon(Icons.search_off_rounded, size: 40, color: AppColors.secondaryText),
         const SizedBox(height: 12),
         Text(
-          'No apps match "$_query"',
+          _query.isNotEmpty ? 'No apps match "$_query"' : 'No apps in this category',
           textAlign: TextAlign.center,
           style: const TextStyle(
             fontSize: 14,
@@ -641,26 +839,40 @@ class _AppUsageScreenState extends State<AppUsageScreen>
           ),
         ),
       ]);
-    } else {
-      final groups = <String, List<AppUsageEntry>>{};
-      for (final a in filtered) {
-        groups.putIfAbsent(a.category, () => []).add(a);
-      }
-
-      if (_query.isEmpty) {
+    } else if (useDefaultView) {
+      // ── Default: Most Used + grouped by category ──
+      final top = ([...allApps]..sort((a, b) => b.timeMs.compareTo(a.timeMs)))
+          .where((a) => a.timeMs > 0)
+          .take(3)
+          .toList();
+      if (top.isNotEmpty) {
         children.addAll([
-          const _SectionLabel(
-              label: 'BY CATEGORY', icon: Icons.category_rounded),
+          const _SectionLabel(label: 'MOST USED TODAY', icon: Icons.local_fire_department_rounded),
           const SizedBox(height: 10),
+          _MostUsedCard(
+            apps: top,
+            togglingPackage: _togglingPkg,
+            disabled: _bulkingCategory.isNotEmpty || _applyingTemplate,
+            onTapState: _changeState,
+          ),
+          const SizedBox(height: 24),
         ]);
       }
 
+      children.addAll([
+        const _SectionLabel(label: 'BY CATEGORY', icon: Icons.category_rounded),
+        const SizedBox(height: 10),
+      ]);
+
+      final groups = <String, List<AppUsageEntry>>{};
+      for (final a in allApps) {
+        groups.putIfAbsent(a.category, () => []).add(a);
+      }
       for (final cat in CategoryMeta.order) {
         final list = groups[cat];
         if (list == null || list.isEmpty) continue;
         final anyUnblocked = list.any((a) => !a.isBlocked);
         final anyBlocked = list.any((a) => a.isBlocked);
-
         children.addAll([
           _CategoryHeader(
             label: cat,
@@ -675,12 +887,17 @@ class _AppUsageScreenState extends State<AppUsageScreen>
           _CategoryCard(
             apps: list,
             togglingPackage: _togglingPkg,
-            disabled: _bulkingCategory == cat,
+            disabled: _bulkingCategory == cat || _applyingTemplate,
             onTapState: _changeState,
+            onQuickBlock: _quickBlock,
+            onQuickUnblock: _quickUnblock,
           ),
           const SizedBox(height: 22),
         ]);
       }
+    } else {
+      // ── Filtered / sorted flat list ──
+      children.add(_buildFlatList(filtered));
     }
 
     return ListView(
@@ -688,9 +905,295 @@ class _AppUsageScreenState extends State<AppUsageScreen>
       children: children,
     );
   }
+
+  // ── Section builders ──────────────────────────────────────────────────────
+
+  Widget _buildFeedbackBanner() {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 240),
+      child: _feedbackMsg == null
+          ? const SizedBox.shrink()
+          : Container(
+              key: ValueKey(_feedbackMsg),
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: _feedbackIsError
+                    ? AppColors.softRed.withAlpha(30)
+                    : const Color(0xFF4CAF50).withAlpha(30),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _feedbackIsError
+                      ? AppColors.softRed.withAlpha(76)
+                      : const Color(0xFF4CAF50).withAlpha(76),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    _feedbackIsError
+                        ? Icons.error_outline_rounded
+                        : Icons.check_circle_outline_rounded,
+                    size: 16,
+                    color: _feedbackIsError ? AppColors.softRed : const Color(0xFF4CAF50),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _feedbackMsg!,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: _feedbackIsError ? AppColors.softRed : const Color(0xFF388E3C),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _buildTemplateSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SectionLabel(label: 'QUICK MODES', icon: Icons.bolt_rounded),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 86,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            itemCount: _kTemplates.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 10),
+            itemBuilder: (_, i) {
+              final t = _kTemplates[i];
+              return _TemplateModeCard(
+                template: t,
+                busy: _applyingTemplate,
+                onTap: () => _applyTemplate(t),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 20),
+      ],
+    );
+  }
+
+  Widget _buildRoutinesSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SectionLabel(label: 'SAVED ROUTINES', icon: Icons.auto_awesome_rounded),
+        const SizedBox(height: 10),
+        Container(
+          decoration: BoxDecoration(
+            color: AppColors.cardWhite,
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: const [
+              BoxShadow(color: AppColors.shadowLight, blurRadius: 10, offset: Offset(0, 3)),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _routines.isEmpty
+                            ? 'No saved routines yet'
+                            : '${_routines.length} routine${_routines.length == 1 ? '' : 's'}',
+                        style: const TextStyle(fontSize: 13, color: AppColors.secondaryText),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _onSaveCurrentRoutine,
+                      icon: const Icon(Icons.add_rounded, size: 15),
+                      label: const Text('Save current'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.deepPurple,
+                        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                        minimumSize: Size.zero,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_routines.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(14, 0, 14, 14),
+                  child: Text(
+                    'Tap "Save current" to snapshot today\'s rules and re-apply in one tap later.',
+                    style: TextStyle(fontSize: 12, color: AppColors.secondaryText, height: 1.4),
+                  ),
+                )
+              else ...[
+                const Divider(height: 1, color: AppColors.border),
+                ..._routines.asMap().entries.map((e) {
+                  final r = e.value;
+                  final isLast = e.key == _routines.length - 1;
+                  return Column(
+                    children: [
+                      _RoutineListRow(
+                        routine: r,
+                        applying: _applyingRoutineId == r.id,
+                        onApply: () => _onApplyRoutine(r),
+                        onDelete: () => _onDeleteRoutine(r),
+                      ),
+                      if (!isLast)
+                        const Divider(height: 1, indent: 56, color: AppColors.border),
+                    ],
+                  );
+                }),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+      ],
+    );
+  }
+
+  Widget _buildFilterBar(List<AppUsageEntry> allApps) {
+    final blockedCount = allApps.where((a) => a.state == 'BLOCKED').length;
+    final limitedCount = allApps.where((a) => a.state == 'LIMITED').length;
+    final allowedCount = allApps.where((a) => a.state == 'ALLOWED').length;
+
+    return Row(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            child: Row(
+              children: [
+                _FilterChip(
+                  label: 'All',
+                  count: allApps.length,
+                  active: _activeFilter == _FilterTab.all,
+                  onTap: () => setState(() => _activeFilter = _FilterTab.all),
+                ),
+                const SizedBox(width: 8),
+                _FilterChip(
+                  label: 'Blocked',
+                  count: blockedCount,
+                  active: _activeFilter == _FilterTab.blocked,
+                  color: AppColors.softRed,
+                  onTap: () => setState(() => _activeFilter = _FilterTab.blocked),
+                ),
+                const SizedBox(width: 8),
+                _FilterChip(
+                  label: 'Limited',
+                  count: limitedCount,
+                  active: _activeFilter == _FilterTab.limited,
+                  color: const Color(0xFFFF9800),
+                  onTap: () => setState(() => _activeFilter = _FilterTab.limited),
+                ),
+                const SizedBox(width: 8),
+                _FilterChip(
+                  label: 'Allowed',
+                  count: allowedCount,
+                  active: _activeFilter == _FilterTab.allowed,
+                  color: kAllowedGreen,
+                  onTap: () => setState(() => _activeFilter = _FilterTab.allowed),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        PopupMenuButton<_SortMode>(
+          tooltip: 'Sort',
+          position: PopupMenuPosition.under,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          initialValue: _sortMode,
+          onSelected: (m) => setState(() => _sortMode = m),
+          icon: const Icon(Icons.sort_rounded, size: 20, color: AppColors.deepPurple),
+          itemBuilder: (_) => [
+            _sortMenuItem(_SortMode.mostUsed, 'Most Used', Icons.local_fire_department_rounded),
+            _sortMenuItem(_SortMode.alphabetical, 'A–Z', Icons.sort_by_alpha_rounded),
+            _sortMenuItem(_SortMode.status, 'Status', Icons.shield_rounded),
+          ],
+        ),
+      ],
+    );
+  }
+
+  PopupMenuItem<_SortMode> _sortMenuItem(_SortMode m, String label, IconData icon) {
+    final selected = _sortMode == m;
+    return PopupMenuItem(
+      value: m,
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: selected ? AppColors.deepPurple : AppColors.secondaryText),
+          const SizedBox(width: 10),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? AppColors.deepPurple : AppColors.primaryText,
+            ),
+          ),
+          if (selected) ...[
+            const Spacer(),
+            const Icon(Icons.check_rounded, size: 16, color: AppColors.deepPurple),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFlatList(List<AppUsageEntry> apps) {
+    final maxTime = apps.fold<int>(0, (acc, a) => math.max(acc, a.timeMs));
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.cardWhite,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [
+          BoxShadow(color: AppColors.shadowLight, blurRadius: 10, offset: Offset(0, 3)),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Column(
+          children: apps.asMap().entries.map((e) {
+            final app = e.value;
+            final frac = maxTime > 0 ? app.timeMs / maxTime : 0.0;
+            final isLast = e.key == apps.length - 1;
+            return Column(
+              children: [
+                AppControlItem(
+                  app: app,
+                  progress: frac,
+                  toggling: _togglingPkg == app.packageName,
+                  disabled: _bulkingCategory.isNotEmpty || _applyingTemplate,
+                  onTapState: _changeState,
+                  onQuickBlock: _quickBlock,
+                  onQuickUnblock: _quickUnblock,
+                ),
+                if (!isLast)
+                  Divider(
+                    height: 1,
+                    indent: 70,
+                    color: AppColors.border.withAlpha(127),
+                  ),
+              ],
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
 }
 
-// ---- Summary tiles ---------------------------------------------------------
+// ── Summary tiles ─────────────────────────────────────────────────────────────
 
 class _PremiumSummary extends StatelessWidget {
   final List<AppUsageEntry> apps;
@@ -700,8 +1203,8 @@ class _PremiumSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final total = apps.length;
-    final blocked = apps.where((a) => a.isBlocked).length;
-    final allowed = total - blocked;
+    final blocked = apps.where((a) => a.state == 'BLOCKED').length;
+    final limited = apps.where((a) => a.state == 'LIMITED').length;
 
     return Row(
       children: [
@@ -716,19 +1219,19 @@ class _PremiumSummary extends StatelessWidget {
         const SizedBox(width: 10),
         Expanded(
           child: _StatTile(
-            label: 'Allowed',
-            value: '$allowed',
-            icon: Icons.check_circle_rounded,
-            accent: kAllowedGreen,
+            label: 'Blocked',
+            value: '$blocked',
+            icon: Icons.block_rounded,
+            accent: AppColors.softRed,
           ),
         ),
         const SizedBox(width: 10),
         Expanded(
           child: _StatTile(
-            label: 'Blocked',
-            value: '$blocked',
-            icon: Icons.block_rounded,
-            accent: AppColors.softRed,
+            label: 'Limited',
+            value: '$limited',
+            icon: Icons.timer_outlined,
+            accent: const Color(0xFFFF9800),
           ),
         ),
       ],
@@ -757,10 +1260,7 @@ class _StatTile extends StatelessWidget {
         color: AppColors.cardWhite,
         borderRadius: BorderRadius.circular(14),
         boxShadow: const [
-          BoxShadow(
-              color: AppColors.shadowLight,
-              blurRadius: 10,
-              offset: Offset(0, 3)),
+          BoxShadow(color: AppColors.shadowLight, blurRadius: 10, offset: Offset(0, 3)),
         ],
       ),
       child: Column(
@@ -770,7 +1270,7 @@ class _StatTile extends StatelessWidget {
             width: 26,
             height: 26,
             decoration: BoxDecoration(
-              color: accent.withOpacity(0.13),
+              color: accent.withAlpha(33),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Icon(icon, size: 15, color: accent),
@@ -802,7 +1302,220 @@ class _StatTile extends StatelessWidget {
   }
 }
 
-// ---- Search ---------------------------------------------------------------
+// ── Template mode card ────────────────────────────────────────────────────────
+
+class _TemplateModeCard extends StatelessWidget {
+  final _TemplateDef template;
+  final bool busy;
+  final VoidCallback onTap;
+
+  const _TemplateModeCard({
+    required this.template,
+    required this.busy,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: busy
+          ? null
+          : () {
+              HapticFeedback.selectionClick();
+              onTap();
+            },
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 180),
+        opacity: busy ? 0.5 : 1.0,
+        child: Container(
+          width: 106,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: template.color.withAlpha(23),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: template.color.withAlpha(64)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(template.emoji, style: const TextStyle(fontSize: 22, height: 1.2)),
+              const SizedBox(height: 4),
+              Text(
+                template.name,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: template.color,
+                  letterSpacing: -0.2,
+                ),
+              ),
+              const SizedBox(height: 1),
+              Text(
+                template.subtitle,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w500,
+                  color: template.color.withAlpha(178),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ── Routine list row ──────────────────────────────────────────────────────────
+
+class _RoutineListRow extends StatelessWidget {
+  final Routine routine;
+  final bool applying;
+  final VoidCallback onApply;
+  final VoidCallback onDelete;
+
+  const _RoutineListRow({
+    required this.routine,
+    required this.applying,
+    required this.onApply,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: AppColors.deepPurple.withAlpha(25),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: const Icon(Icons.auto_awesome_rounded, size: 16, color: AppColors.deepPurple),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  routine.name,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primaryText,
+                  ),
+                ),
+                Text(
+                  '${routine.rules.length} rule${routine.rules.length == 1 ? '' : 's'}',
+                  style: const TextStyle(fontSize: 12, color: AppColors.secondaryText),
+                ),
+              ],
+            ),
+          ),
+          if (applying)
+            const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.deepPurple),
+            )
+          else ...[
+            TextButton(
+              onPressed: onApply,
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.deepPurple,
+                minimumSize: Size.zero,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+              child: const Text('Apply'),
+            ),
+            IconButton(
+              icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.softRed),
+              onPressed: onDelete,
+              tooltip: 'Delete routine',
+              visualDensity: VisualDensity.compact,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ── Filter chip ───────────────────────────────────────────────────────────────
+
+class _FilterChip extends StatelessWidget {
+  final String label;
+  final int count;
+  final bool active;
+  final Color? color;
+  final VoidCallback onTap;
+
+  const _FilterChip({
+    required this.label,
+    required this.count,
+    required this.active,
+    this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = color ?? AppColors.deepPurple;
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: active ? accent.withAlpha(30) : AppColors.cardWhite,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: active ? accent : AppColors.border,
+            width: active ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active ? accent : AppColors.secondaryText,
+              ),
+            ),
+            const SizedBox(width: 5),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: active ? accent.withAlpha(38) : AppColors.border.withAlpha(153),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: active ? accent : AppColors.secondaryText,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Search ────────────────────────────────────────────────────────────────────
 
 class _SearchField extends StatelessWidget {
   final TextEditingController controller;
@@ -817,10 +1530,7 @@ class _SearchField extends StatelessWidget {
         color: AppColors.cardWhite,
         borderRadius: BorderRadius.circular(12),
         boxShadow: const [
-          BoxShadow(
-              color: AppColors.shadowLight,
-              blurRadius: 8,
-              offset: Offset(0, 2)),
+          BoxShadow(color: AppColors.shadowLight, blurRadius: 8, offset: Offset(0, 2)),
         ],
       ),
       child: TextField(
@@ -830,35 +1540,26 @@ class _SearchField extends StatelessWidget {
         style: const TextStyle(fontSize: 14, color: AppColors.primaryText),
         decoration: InputDecoration(
           hintText: 'Search apps or categories',
-          hintStyle: const TextStyle(
-            fontSize: 13,
-            color: AppColors.secondaryText,
-          ),
-          prefixIcon: const Icon(
-            Icons.search_rounded,
-            color: AppColors.secondaryText,
-            size: 20,
-          ),
+          hintStyle: const TextStyle(fontSize: 13, color: AppColors.secondaryText),
+          prefixIcon: const Icon(Icons.search_rounded, color: AppColors.secondaryText, size: 20),
           suffixIcon: controller.text.isEmpty
               ? null
               : IconButton(
-                  icon: const Icon(Icons.close_rounded,
-                      size: 18, color: AppColors.secondaryText),
+                  icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.secondaryText),
                   onPressed: () {
                     controller.clear();
                     onChanged('');
                   },
                 ),
           border: InputBorder.none,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
         ),
       ),
     );
   }
 }
 
-// ---- Section label (outside-card header) ----------------------------------
+// ── Section label ─────────────────────────────────────────────────────────────
 
 class _SectionLabel extends StatelessWidget {
   final String label;
@@ -889,7 +1590,7 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
-// ---- Most used today ------------------------------------------------------
+// ── Most Used Today ───────────────────────────────────────────────────────────
 
 class _MostUsedCard extends StatelessWidget {
   final List<AppUsageEntry> apps;
@@ -913,10 +1614,7 @@ class _MostUsedCard extends StatelessWidget {
         color: AppColors.cardWhite,
         borderRadius: BorderRadius.circular(18),
         boxShadow: const [
-          BoxShadow(
-              color: AppColors.shadowLight,
-              blurRadius: 14,
-              offset: Offset(0, 4)),
+          BoxShadow(color: AppColors.shadowLight, blurRadius: 14, offset: Offset(0, 4)),
         ],
       ),
       child: ClipRRect(
@@ -942,7 +1640,7 @@ class _MostUsedCard extends StatelessWidget {
                     height: 1,
                     indent: 20,
                     endIndent: 20,
-                    color: AppColors.border.withOpacity(0.55),
+                    color: AppColors.border.withAlpha(140),
                   ),
               ],
             );
@@ -977,8 +1675,8 @@ class _MostUsedRow extends StatelessWidget {
     final rankColor = rank == 1
         ? AppColors.deepPurple
         : rank == 2
-            ? AppColors.deepPurple.withOpacity(0.72)
-            : AppColors.deepPurple.withOpacity(0.5);
+            ? AppColors.deepPurple.withAlpha(184)
+            : AppColors.deepPurple.withAlpha(127);
 
     void handleTap() {
       HapticFeedback.lightImpact();
@@ -987,7 +1685,7 @@ class _MostUsedRow extends StatelessWidget {
 
     return InkWell(
       onTap: (disabled || toggling) ? null : handleTap,
-      splashColor: AppColors.deepPurple.withOpacity(0.05),
+      splashColor: AppColors.deepPurple.withAlpha(13),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
         child: Row(
@@ -997,7 +1695,7 @@ class _MostUsedRow extends StatelessWidget {
               height: 22,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: rankColor.withOpacity(0.12),
+                color: rankColor.withAlpha(30),
                 borderRadius: BorderRadius.circular(7),
               ),
               child: Text(
@@ -1023,9 +1721,7 @@ class _MostUsedRow extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
-                      color: muted
-                          ? AppColors.secondaryText
-                          : AppColors.primaryText,
+                      color: muted ? AppColors.secondaryText : AppColors.primaryText,
                       letterSpacing: -0.2,
                     ),
                   ),
@@ -1038,8 +1734,7 @@ class _MostUsedRow extends StatelessWidget {
                       color: AppColors.secondaryText,
                     ),
                   ),
-                  if (state == AppState.blocked &&
-                      app.blockReason.isNotEmpty) ...[
+                  if (state == AppState.blocked && app.blockReason.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     BlockReasonCaption(reason: app.blockReason),
                   ] else if (state == AppState.limited) ...[
@@ -1060,14 +1755,14 @@ class _MostUsedRow extends StatelessWidget {
                       curve: Curves.easeOutCubic,
                       builder: (_, v, __) => Container(
                         height: 6,
-                        color: AppColors.border.withOpacity(0.6),
+                        color: AppColors.border.withAlpha(153),
                         child: Align(
                           alignment: Alignment.centerLeft,
                           child: FractionallySizedBox(
                             widthFactor: v.clamp(0.0, 1.0),
                             child: Container(
                               color: muted
-                                  ? AppColors.secondaryText.withOpacity(0.35)
+                                  ? AppColors.secondaryText.withAlpha(89)
                                   : AppColors.deepPurple,
                             ),
                           ),
@@ -1092,7 +1787,7 @@ class _MostUsedRow extends StatelessWidget {
   }
 }
 
-// ---- Category header & card ----------------------------------------------
+// ── Category header & card ────────────────────────────────────────────────────
 
 class _CategoryHeader extends StatelessWidget {
   final String label;
@@ -1124,7 +1819,7 @@ class _CategoryHeader extends StatelessWidget {
             width: 30,
             height: 30,
             decoration: BoxDecoration(
-              color: meta.color.withOpacity(0.13),
+              color: meta.color.withAlpha(33),
               borderRadius: BorderRadius.circular(9),
             ),
             child: Icon(meta.icon, size: 17, color: meta.color),
@@ -1143,7 +1838,7 @@ class _CategoryHeader extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
             decoration: BoxDecoration(
-              color: AppColors.border.withOpacity(0.6),
+              color: AppColors.border.withAlpha(153),
               borderRadius: BorderRadius.circular(999),
             ),
             child: Text(
@@ -1160,10 +1855,7 @@ class _CategoryHeader extends StatelessWidget {
             const SizedBox(
               width: 14,
               height: 14,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: AppColors.deepPurple,
-              ),
+              child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.deepPurple),
             )
           else ...[
             if (totalMs > 0)
@@ -1232,8 +1924,7 @@ class _BulkMenu extends StatelessWidget {
             value: 'unblock',
             child: Row(
               children: [
-                Icon(Icons.check_circle_rounded,
-                    size: 16, color: kAllowedGreen),
+                Icon(Icons.check_circle_rounded, size: 16, color: kAllowedGreen),
                 SizedBox(width: 10),
                 Text('Unblock all', style: TextStyle(fontSize: 13)),
               ],
@@ -1244,17 +1935,173 @@ class _BulkMenu extends StatelessWidget {
   }
 }
 
+// ── Screen Time entry card ────────────────────────────────────────────────────
+
+class _ScreenTimeCard extends StatefulWidget {
+  final String parentId;
+  final String childName;
+  final DjangoDevice? device;
+  final VoidCallback onTap;
+
+  const _ScreenTimeCard({
+    required this.parentId,
+    required this.childName,
+    required this.device,
+    required this.onTap,
+  });
+
+  @override
+  State<_ScreenTimeCard> createState() => _ScreenTimeCardState();
+}
+
+class _ScreenTimeCardState extends State<_ScreenTimeCard> {
+  final _svc = MonitoringService();
+  DeviceSchedule? _schedule;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(_ScreenTimeCard old) {
+    super.didUpdateWidget(old);
+    if (old.device?.deviceId != widget.device?.deviceId) _load();
+  }
+
+  Future<void> _load() async {
+    final dev = widget.device;
+    if (dev == null) { setState(() => _loaded = true); return; }
+    final s = await _svc.fetchDeviceSchedule(dev.deviceId);
+    if (mounted) setState(() { _schedule = s; _loaded = true; });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _schedule;
+    final parts = <String>[];
+    if (s != null && s.hasDailyLimit)  parts.add('${_fmtMinutes(s.dailyMinutes!)}/day');
+    if (s != null && s.hasActiveHours) {
+      parts.add('${_fmtHour(s.allowedStartHour!)}–${_fmtHour(s.allowedEndHour!)}');
+    }
+    final hasSchedule = parts.isNotEmpty;
+    final summary = hasSchedule ? parts.join(' · ') : 'No limits set';
+
+    return GestureDetector(
+      onTap: widget.onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF8B6FF8), Color(0xFF5840D4)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF7A5AF8).withAlpha(60),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: Colors.white.withAlpha(28),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: const Icon(Icons.timer_outlined, color: Colors.white, size: 22),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Screen Time Schedule',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    _loaded ? summary : '...',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.white.withAlpha(200),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            if (hasSchedule)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF38A169).withAlpha(50),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFF38A169).withAlpha(120)),
+                ),
+                child: const Text(
+                  'Active',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF68D391),
+                  ),
+                ),
+              ),
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right_rounded,
+                color: Colors.white.withAlpha(180), size: 20),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _fmtMinutes(int minutes) {
+    if (minutes < 60) return '${minutes}m';
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    return m == 0 ? '${h}h' : '${h}h ${m}m';
+  }
+
+  String _fmtHour(int h) {
+    if (h == 0)  return '12 AM';
+    if (h < 12)  return '$h AM';
+    if (h == 12) return '12 PM';
+    if (h == 24) return '12 AM';
+    return '${h - 12} PM';
+  }
+}
+
 class _CategoryCard extends StatelessWidget {
   final List<AppUsageEntry> apps;
   final String togglingPackage;
   final bool disabled;
   final Future<void> Function(AppUsageEntry) onTapState;
+  final Future<void> Function(AppUsageEntry)? onQuickBlock;
+  final Future<void> Function(AppUsageEntry)? onQuickUnblock;
 
   const _CategoryCard({
     required this.apps,
     required this.togglingPackage,
     required this.disabled,
     required this.onTapState,
+    this.onQuickBlock,
+    this.onQuickUnblock,
   });
 
   @override
@@ -1266,10 +2113,7 @@ class _CategoryCard extends StatelessWidget {
         color: AppColors.cardWhite,
         borderRadius: BorderRadius.circular(16),
         boxShadow: const [
-          BoxShadow(
-              color: AppColors.shadowLight,
-              blurRadius: 10,
-              offset: Offset(0, 3)),
+          BoxShadow(color: AppColors.shadowLight, blurRadius: 10, offset: Offset(0, 3)),
         ],
       ),
       child: ClipRRect(
@@ -1288,12 +2132,14 @@ class _CategoryCard extends StatelessWidget {
                   toggling: togglingPackage == app.packageName,
                   disabled: disabled,
                   onTapState: onTapState,
+                  onQuickBlock: onQuickBlock,
+                  onQuickUnblock: onQuickUnblock,
                 ),
                 if (!isLast)
                   Divider(
                     height: 1,
                     indent: 70,
-                    color: AppColors.border.withOpacity(0.5),
+                    color: AppColors.border.withAlpha(127),
                   ),
               ],
             );

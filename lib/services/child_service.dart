@@ -16,6 +16,16 @@ class CreateChildException implements Exception {
   String toString() => 'CreateChildException($statusCode): $message';
 }
 
+/// Typed exception thrown when child update fails.
+class UpdateChildException implements Exception {
+  final int statusCode;
+  final String message;
+  const UpdateChildException({required this.statusCode, required this.message});
+
+  @override
+  String toString() => 'UpdateChildException($statusCode): $message';
+}
+
 /// Typed exception thrown when initiating a pairing session fails.
 class InitiateSessionException implements Exception {
   final int statusCode;
@@ -114,6 +124,103 @@ class ChildService {
     } catch (e) {
       _log('❌ Network/unexpected error: $e');
       throw CreateChildException(
+        statusCode: 0,
+        message: 'Network error. Check your connection and try again.',
+      );
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // PATCH /parent/me/children/:childId
+  // ──────────────────────────────────────────────────────────────────────────
+
+  /// Updates an existing child profile. Only the fields you pass are sent.
+  ///
+  /// Returns the updated [ChildProfile] on success (200).
+  /// Throws [UpdateChildException] for 400 / 404 / 409 / network errors.
+  Future<ChildProfile> updateChild({
+    required String childId,
+    String? name,
+    int?    age,
+    String? avatarId,
+    bool    isRetry = false,
+  }) async {
+    _log('═══════════════════════════════════════════');
+    _log('UPDATE CHILD PROFILE');
+    _log('Child: $childId  Name: $name  Age: $age  Avatar: $avatarId');
+    _log('═══════════════════════════════════════════');
+
+    final accessToken = await _storage.read(key: 'access_token');
+    if (accessToken == null) {
+      _log('❌ No access token found');
+      throw const UpdateChildException(
+        statusCode: 401,
+        message: 'Not authenticated. Please log in again.',
+      );
+    }
+
+    final url = Uri.parse('${AppConfig.backendBaseUrl}/parent/me/children/$childId');
+    _log('📤 PATCH $url');
+
+    final body = <String, dynamic>{};
+    if (name     != null) body['name']     = name;
+    if (age      != null) body['age']      = age;
+    if (avatarId != null) body['avatarId'] = avatarId;
+
+    if (body.isEmpty) {
+      throw const UpdateChildException(
+        statusCode: 400,
+        message: 'Nothing to update.',
+      );
+    }
+
+    try {
+      final response = await http.patch(
+        url,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $accessToken',
+        },
+        body: jsonEncode(body),
+      ).timeout(const Duration(seconds: 10));
+
+      _log('📥 Status: ${response.statusCode}');
+      _log('Response: ${response.body}');
+
+      if (response.statusCode == 200) {
+        final data  = jsonDecode(response.body) as Map<String, dynamic>;
+        final child = ChildProfile.fromJson(data);
+        _log('✅ Child updated — id: ${child.id}');
+        _log('═══════════════════════════════════════════');
+        return child;
+      }
+
+      if (response.statusCode == 401 && !isRetry) {
+        _log('🔄 Token expired, attempting refresh...');
+        final refreshed = await _authService.refreshAccessToken();
+        if (refreshed) {
+          _log('✅ Token refreshed — retrying request...');
+          return updateChild(
+            childId:  childId,
+            name:     name,
+            age:      age,
+            avatarId: avatarId,
+            isRetry:  true,
+          );
+        }
+        _log('❌ Token refresh failed');
+      }
+
+      final userMessage = _extractMessage(response.body, response.statusCode);
+      throw UpdateChildException(
+        statusCode: response.statusCode,
+        message:    userMessage,
+      );
+    } on UpdateChildException {
+      rethrow;
+    } catch (e) {
+      _log('❌ Network/unexpected error: $e');
+      throw const UpdateChildException(
         statusCode: 0,
         message: 'Network error. Check your connection and try again.',
       );

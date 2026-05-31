@@ -1,25 +1,43 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart';
+import '../config/app_config.dart';
 
 class StoryAiService {
-  final String _baseUrl = 'http://10.0.2.2:3001';
+  final String _baseUrl = AppConfig.storytellerBaseUrl;
 
   void _log(String message) {
     debugPrint('📖📖📖 STORY AI >>> $message');
+  }
+
+  /// Load all config options (worlds, tones, values, characters, moods) from the backend.
+  Future<Map<String, dynamic>?> fetchConfigOptions() async {
+    _log('FETCH CONFIG OPTIONS');
+    try {
+      final res = await http
+          .get(Uri.parse('$_baseUrl/config-options'))
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) return jsonDecode(res.body);
+      _log('❌ fetchConfigOptions ${res.statusCode}: ${res.body}');
+    } catch (e) {
+      _log('❌ fetchConfigOptions error: $e');
+    }
+    return null;
   }
 
   /// Save daily config. Returns the full config object (including id) on success.
   Future<Map<String, dynamic>?> createDailyConfig({
     required String parentId,
     required String childId,
-    required String activeTheme,
-    required List<String> selectedSpecies,
-    required int characterCount,
+    required String storyWorld,
+    required String narrativeTone,
+    required List<String> selectedCharacters,
     required String valueFocus,
+    required String storyMood,
+    required int characterCount,
     required String ageGroup,
   }) async {
-    _log('CREATE DAILY CONFIG childId=$childId');
+    _log('CREATE DAILY CONFIG childId=$childId world=$storyWorld tone=$narrativeTone');
     try {
       final res = await http.post(
         Uri.parse('$_baseUrl/config'),
@@ -27,11 +45,16 @@ class StoryAiService {
         body: jsonEncode({
           'parent_id': parentId,
           'child_id': childId,
-          'active_theme': activeTheme,
-          'selected_species': selectedSpecies,
-          'character_count': characterCount,
+          'story_world': storyWorld,
+          'narrative_tone': narrativeTone,
+          'selected_characters': selectedCharacters,
           'value_focus': valueFocus,
+          'story_mood': storyMood,
+          'character_count': characterCount,
           'age_group': ageGroup,
+          // Legacy fields for backward compat
+          'active_theme': narrativeTone,
+          'selected_species': selectedCharacters,
         }),
       ).timeout(const Duration(seconds: 10));
 
@@ -50,10 +73,12 @@ class StoryAiService {
   Future<Map<String, dynamic>?> createSession({
     required String configId,
     required String childId,
-    required String theme,
-    required List<String> selectedSpecies,
-    required int characterCount,
+    required String storyWorld,
+    required String narrativeTone,
+    required List<String> selectedCharacters,
     required String valueFocus,
+    required String storyMood,
+    required int characterCount,
     required String ageGroup,
   }) async {
     _log('CREATE SESSION configId=$configId');
@@ -64,11 +89,16 @@ class StoryAiService {
         body: jsonEncode({
           'config_id': configId,
           'child_id': childId,
-          'theme': theme,
-          'selected_species': selectedSpecies,
-          'character_count': characterCount,
+          'story_world': storyWorld,
+          'narrative_tone': narrativeTone,
+          'selected_characters': selectedCharacters,
           'value_focus': valueFocus,
+          'story_mood': storyMood,
+          'character_count': characterCount,
           'age_group': ageGroup,
+          // Legacy fields for backward compat
+          'theme': '$storyWorld — $narrativeTone',
+          'selected_species': selectedCharacters,
         }),
       ).timeout(const Duration(seconds: 15));
 

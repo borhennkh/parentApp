@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_colors.dart';
 import '../services/auth_service.dart';
+import '../widgets/toast.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -11,7 +12,7 @@ class RegisterScreen extends StatefulWidget {
 }
 
 class _RegisterScreenState extends State<RegisterScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
   final _firstCtrl = TextEditingController();
   final _lastCtrl = TextEditingController();
@@ -36,6 +37,9 @@ class _RegisterScreenState extends State<RegisterScreen>
   late Animation<double> _fade;
   late Animation<Offset> _slide;
 
+  late AnimationController _shakeCtrl;
+  late Animation<double> _shake;
+
   int _passStrength = 0;
 
   @override
@@ -51,6 +55,18 @@ class _RegisterScreenState extends State<RegisterScreen>
       end: Offset.zero,
     ).animate(CurvedAnimation(parent: _ac, curve: Curves.easeOutCubic));
     _ac.forward();
+
+    _shakeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
+    _shake = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 0.0,   end: -10.0), weight: 1),
+      TweenSequenceItem(tween: Tween(begin: -10.0, end:  10.0), weight: 2),
+      TweenSequenceItem(tween: Tween(begin:  10.0, end:  -7.0), weight: 2),
+      TweenSequenceItem(tween: Tween(begin:  -7.0, end:   7.0), weight: 2),
+      TweenSequenceItem(tween: Tween(begin:   7.0, end:   0.0), weight: 1),
+    ]).animate(_shakeCtrl);
   }
 
   @override
@@ -66,6 +82,7 @@ class _RegisterScreenState extends State<RegisterScreen>
     _passFocus.dispose();
     _confirmFocus.dispose();
     _ac.dispose();
+    _shakeCtrl.dispose();
     super.dispose();
   }
 
@@ -124,6 +141,7 @@ class _RegisterScreenState extends State<RegisterScreen>
       return;
     }
 
+    HapticFeedback.mediumImpact();
     setState(() => _loading = true);
 
     final result = await _authService.register(
@@ -137,17 +155,7 @@ class _RegisterScreenState extends State<RegisterScreen>
     setState(() => _loading = false);
 
     if (result['success'] == true) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result['message'] ?? 'Account created successfully!'),
-          backgroundColor: AppColors.softTeal,
-          behavior: SnackBarBehavior.floating,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          margin: const EdgeInsets.all(16),
-          duration: const Duration(seconds: 3),
-        ),
-      );
+      AppToast.success(context, result['message'] ?? 'Account created successfully!');
       await Future.delayed(const Duration(seconds: 2));
       if (mounted) Navigator.pop(context);
     } else {
@@ -157,16 +165,8 @@ class _RegisterScreenState extends State<RegisterScreen>
   }
 
   void _showError(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: AppColors.softRed,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        margin: const EdgeInsets.all(16),
-        duration: const Duration(seconds: 4),
-      ),
-    );
+    _shakeCtrl.forward(from: 0);
+    AppToast.error(context, msg);
   }
 
   // ══════════════════════════════════════════════════════════
@@ -195,7 +195,14 @@ class _RegisterScreenState extends State<RegisterScreen>
                     padding: const EdgeInsets.fromLTRB(24, 28, 24, 0),
                     child: Column(
                       children: [
-                        _buildFormSection(),
+                        AnimatedBuilder(
+                          animation: _shake,
+                          builder: (_, child) => Transform.translate(
+                            offset: Offset(_shake.value, 0),
+                            child: child,
+                          ),
+                          child: _buildFormSection(),
+                        ),
                         const SizedBox(height: 32),
                         _buildFooter(),
                         SizedBox(height: mq.padding.bottom + 24),
@@ -219,7 +226,11 @@ class _RegisterScreenState extends State<RegisterScreen>
       width: double.infinity,
       padding: EdgeInsets.only(top: mq.padding.top),
       decoration: const BoxDecoration(
-        color: AppColors.deepPurple,
+        gradient: LinearGradient(
+          colors: [AppColors.authGradStart, AppColors.authGradMid, AppColors.authGradEnd],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
         borderRadius: BorderRadius.vertical(
           bottom: Radius.circular(32),
         ),
@@ -235,7 +246,7 @@ class _RegisterScreenState extends State<RegisterScreen>
               height: 100,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.05),
+                color: Colors.white.withValues(alpha: 0.11),
               ),
             ),
           ),
@@ -247,7 +258,7 @@ class _RegisterScreenState extends State<RegisterScreen>
               height: 70,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.04),
+                color: Colors.white.withValues(alpha: 0.10),
               ),
             ),
           ),
@@ -270,12 +281,42 @@ class _RegisterScreenState extends State<RegisterScreen>
                 ),
               ),
 
-              // Title
+              // Logo + title
               Padding(
                 padding: const EdgeInsets.fromLTRB(28, 4, 28, 36),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Logo mark
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.2),
+                        ),
+                      ),
+                      child: const Center(
+                        child: Icon(
+                          Icons.shield_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'SmartScreens',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.65),
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     const Text(
                       'Create account',
                       style: TextStyle(
@@ -288,7 +329,7 @@ class _RegisterScreenState extends State<RegisterScreen>
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Set up your profile to start protecting your child.',
+                      'Set up your SmartScreens profile.',
                       style: TextStyle(
                         fontSize: 15,
                         color: Colors.white.withValues(alpha: 0.75),
@@ -316,7 +357,7 @@ class _RegisterScreenState extends State<RegisterScreen>
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: AppColors.deepPurple.withValues(alpha: 0.06),
+            color: AppColors.brandPurple.withValues(alpha: 0.06),
             blurRadius: 24,
             offset: const Offset(0, 8),
           ),
@@ -414,7 +455,7 @@ class _RegisterScreenState extends State<RegisterScreen>
           width: 3,
           height: 16,
           decoration: BoxDecoration(
-            color: AppColors.deepPurple,
+            color: AppColors.brandPurple,
             borderRadius: BorderRadius.circular(2),
           ),
         ),
@@ -496,7 +537,7 @@ class _RegisterScreenState extends State<RegisterScreen>
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.deepPurple, width: 1.5),
+        borderSide: const BorderSide(color: AppColors.brandPurple, width: 1.5),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
@@ -627,7 +668,7 @@ class _RegisterScreenState extends State<RegisterScreen>
             return Expanded(
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 250),
-                height: 3,
+                height: 6,
                 margin: EdgeInsets.only(right: i < 3 ? 6 : 0),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(2),
@@ -666,11 +707,11 @@ class _RegisterScreenState extends State<RegisterScreen>
             height: 20,
             margin: const EdgeInsets.only(top: 1),
             decoration: BoxDecoration(
-              color: _agreed ? AppColors.deepPurple : Colors.transparent,
+              color: _agreed ? AppColors.brandPurple : Colors.transparent,
               borderRadius: BorderRadius.circular(6),
               border: Border.all(
                 color:
-                    _agreed ? AppColors.deepPurple : const Color(0xFFCBCAD4),
+                    _agreed ? AppColors.brandPurple : const Color(0xFFCBCAD4),
                 width: 1.5,
               ),
             ),
@@ -688,20 +729,34 @@ class _RegisterScreenState extends State<RegisterScreen>
                   color: AppColors.secondaryText.withValues(alpha: 0.8),
                   height: 1.5,
                 ),
-                children: const [
-                  TextSpan(
-                    text: 'Terms of Service',
-                    style: TextStyle(
-                      color: AppColors.deepPurple,
-                      fontWeight: FontWeight.w600,
+                children: [
+                  WidgetSpan(
+                    child: GestureDetector(
+                      onTap: () => AppToast.info(context, 'Terms of Service coming soon'),
+                      child: const Text(
+                        'Terms of Service',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.brandPurple,
+                          fontWeight: FontWeight.w600,
+                          height: 1.5,
+                        ),
+                      ),
                     ),
                   ),
-                  TextSpan(text: ' and '),
-                  TextSpan(
-                    text: 'Privacy Policy',
-                    style: TextStyle(
-                      color: AppColors.deepPurple,
-                      fontWeight: FontWeight.w600,
+                  const TextSpan(text: ' and '),
+                  WidgetSpan(
+                    child: GestureDetector(
+                      onTap: () => AppToast.info(context, 'Privacy Policy coming soon'),
+                      child: const Text(
+                        'Privacy Policy',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.brandPurple,
+                          fontWeight: FontWeight.w600,
+                          height: 1.5,
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -720,9 +775,9 @@ class _RegisterScreenState extends State<RegisterScreen>
       child: ElevatedButton(
         onPressed: _canSubmit && !_loading ? _submit : null,
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.deepPurple,
+          backgroundColor: AppColors.brandPurple,
           foregroundColor: Colors.white,
-          disabledBackgroundColor: AppColors.deepPurple.withValues(alpha: 0.4),
+          disabledBackgroundColor: AppColors.brandPurple.withValues(alpha: 0.4),
           disabledForegroundColor: Colors.white.withValues(alpha: 0.7),
           elevation: 0,
           shape: RoundedRectangleBorder(
@@ -770,7 +825,7 @@ class _RegisterScreenState extends State<RegisterScreen>
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w700,
-              color: AppColors.deepPurple,
+              color: AppColors.brandPurple,
             ),
           ),
         ),

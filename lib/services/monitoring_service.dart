@@ -130,6 +130,21 @@ class MonitoringService {
     return TodaySummaryPayload.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
   }
 
+  /// Send an immediate lock command to the child device. Returns true if the
+  /// backend accepted the request (command is deduped server-side).
+  Future<bool> lockDevice(String deviceId) async {
+    final res = await http.post(
+      _uri('/commands/lock'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': deviceId}),
+    );
+    if (res.statusCode != 200) {
+      debugPrint('MonitoringService.lockDevice ${res.statusCode} ${res.body}');
+      return false;
+    }
+    return true;
+  }
+
   /// Ask the device agent to re-upload usage *right now* (rather than waiting
   /// up to 15 minutes for its next scheduled upload). Returns true if the
   /// backend accepted the request.
@@ -269,6 +284,76 @@ class MonitoringService {
     }
     return true;
   }
+
+  /// Apply an ad-hoc rule list directly without a saved routine. Empty [rules]
+  /// resets every app to Allowed (full-state semantics on the server).
+  Future<bool> applyRules({
+    required String deviceId,
+    required List<Map<String, dynamic>> rules,
+  }) async {
+    final res = await http.post(
+      _uri('/commands/rules/apply'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': deviceId, 'rules': rules}),
+    );
+    if (res.statusCode != 200) {
+      debugPrint('MonitoringService.applyRules ${res.statusCode} ${res.body}');
+      return false;
+    }
+    return true;
+  }
+
+  // ── Device Schedule (global daily cap + active hours) ─────────────────────
+
+  Future<DeviceSchedule?> fetchDeviceSchedule(String deviceId) async {
+    final res = await http.get(_uri('/commands/schedule/$deviceId'));
+    if (res.statusCode != 200) return null;
+    final map = jsonDecode(res.body) as Map<String, dynamic>;
+    final raw = map['schedule'] as Map<String, dynamic>?;
+    return raw == null ? null : DeviceSchedule.fromJson(raw);
+  }
+
+  Future<DeviceSchedule?> upsertDeviceSchedule({
+    required String deviceId,
+    int? dailyMinutes,
+    int? allowedStartHour,
+    int? allowedEndHour,
+    String appliesTo = 'all',
+  }) async {
+    final body = <String, dynamic>{
+      'device_id':  deviceId,
+      'applies_to': appliesTo,
+    };
+    if (dailyMinutes != null)     body['daily_minutes']       = dailyMinutes;
+    if (allowedStartHour != null) body['allowed_start_hour']  = allowedStartHour;
+    if (allowedEndHour != null)   body['allowed_end_hour']    = allowedEndHour;
+
+    final res = await http.post(
+      _uri('/commands/schedule/upsert'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode(body),
+    );
+    if (res.statusCode != 200) {
+      debugPrint('MonitoringService.upsertDeviceSchedule ${res.statusCode} ${res.body}');
+      return null;
+    }
+    final json = jsonDecode(res.body) as Map<String, dynamic>;
+    final raw  = json['schedule'] as Map<String, dynamic>?;
+    return raw == null ? null : DeviceSchedule.fromJson(raw);
+  }
+
+  Future<bool> clearDeviceSchedule(String deviceId) async {
+    final res = await http.post(
+      _uri('/commands/schedule/clear'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': deviceId}),
+    );
+    if (res.statusCode != 200) {
+      debugPrint('MonitoringService.clearDeviceSchedule ${res.statusCode} ${res.body}');
+      return false;
+    }
+    return true;
+  }
 }
 
 // ── Routine model ─────────────────────────────────────────────────────────
@@ -294,6 +379,39 @@ class Routine {
           .toList(),
     );
   }
+}
+
+// ── DeviceSchedule model ──────────────────────────────────────────────────────
+
+class DeviceSchedule {
+  final String id;
+  final int?    dailyMinutes;
+  final int?    allowedStartHour;
+  final int?    allowedEndHour;
+  final String  appliesTo;   // 'all' | 'weekdays' | 'weekends'
+  final bool    active;
+
+  const DeviceSchedule({
+    required this.id,
+    this.dailyMinutes,
+    this.allowedStartHour,
+    this.allowedEndHour,
+    required this.appliesTo,
+    required this.active,
+  });
+
+  factory DeviceSchedule.fromJson(Map<String, dynamic> json) => DeviceSchedule(
+        id:               json['id']                as String,
+        dailyMinutes:     json['daily_minutes']     as int?,
+        allowedStartHour: json['allowed_start_hour'] as int?,
+        allowedEndHour:   json['allowed_end_hour']  as int?,
+        appliesTo:        json['applies_to']        as String? ?? 'all',
+        active:           json['active']            as bool?   ?? true,
+      );
+
+  bool get hasDailyLimit => dailyMinutes != null;
+  bool get hasActiveHours =>
+      allowedStartHour != null && allowedEndHour != null;
 }
 
 // ── TodaySummary models ───────────────────────────────────────────────────────
@@ -665,24 +783,27 @@ class BlockedAttemptsPayload {
 }
 
 class BlockedAttemptRow {
-  final String packageName;
-  final String appName;
-  final int timestamp;
-  final String reason;
+  final String  packageName;
+  final String  appName;
+  final int     timestamp;
+  final String  reason;
+  final String? icon;
 
   BlockedAttemptRow({
     required this.packageName,
     required this.appName,
     required this.timestamp,
     required this.reason,
+    this.icon,
   });
 
   factory BlockedAttemptRow.fromJson(Map<String, dynamic> json) {
     return BlockedAttemptRow(
       packageName: json['package_name'] as String,
-      appName: json['app_name'] as String? ?? json['package_name'] as String,
-      timestamp: (json['timestamp'] as num).toInt(),
-      reason: json['reason'] as String? ?? '',
+      appName:     json['app_name']     as String? ?? json['package_name'] as String,
+      timestamp:   (json['timestamp']   as num).toInt(),
+      reason:      json['reason']       as String? ?? '',
+      icon:        json['icon']         as String?,
     );
   }
 }

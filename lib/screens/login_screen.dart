@@ -3,8 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/app_colors.dart';
 import '../services/auth_service.dart';
+import '../widgets/toast.dart';
 import 'register_screen.dart';
-import 'home_screen.dart';
+import 'main_shell.dart';
 import 'onboarding/onboarding_controller.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -15,7 +16,7 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
@@ -30,6 +31,10 @@ class _LoginScreenState extends State<LoginScreen>
   late Animation<double> _fade;
   late Animation<Offset> _slide;
 
+  // Shake animation triggered on auth failure
+  late AnimationController _shakeCtrl;
+  late Animation<double> _shake;
+
   @override
   void initState() {
     super.initState();
@@ -43,6 +48,18 @@ class _LoginScreenState extends State<LoginScreen>
       end: Offset.zero,
     ).animate(CurvedAnimation(parent: _ac, curve: Curves.easeOutCubic));
     _ac.forward();
+
+    _shakeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
+    _shake = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 0.0,   end: -10.0), weight: 1),
+      TweenSequenceItem(tween: Tween(begin: -10.0, end:  10.0), weight: 2),
+      TweenSequenceItem(tween: Tween(begin:  10.0, end:  -7.0), weight: 2),
+      TweenSequenceItem(tween: Tween(begin:  -7.0, end:   7.0), weight: 2),
+      TweenSequenceItem(tween: Tween(begin:   7.0, end:   0.0), weight: 1),
+    ]).animate(_shakeCtrl);
   }
 
   @override
@@ -52,6 +69,7 @@ class _LoginScreenState extends State<LoginScreen>
     _emailFocus.dispose();
     _passFocus.dispose();
     _ac.dispose();
+    _shakeCtrl.dispose();
     super.dispose();
   }
 
@@ -62,6 +80,7 @@ class _LoginScreenState extends State<LoginScreen>
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    HapticFeedback.mediumImpact();
     setState(() => _loading = true);
 
     debugPrint("AUTH >>> Step 1: Testing connection to Keycloak...");
@@ -103,7 +122,7 @@ class _LoginScreenState extends State<LoginScreen>
         context,
         MaterialPageRoute(
           builder: (_) => hasCompletedOnboarding
-              ? HomeScreen(parentProfile: parentProfile)
+              ? MainShell(parentProfile: parentProfile)
               : const OnboardingController(),
         ),
       );
@@ -113,16 +132,8 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   void _showError(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: AppColors.softRed,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        margin: const EdgeInsets.all(16),
-        duration: const Duration(seconds: 4),
-      ),
-    );
+    _shakeCtrl.forward(from: 0);
+    AppToast.error(context, msg);
   }
 
   // ══════════════════════════════════════════════════════════
@@ -153,7 +164,14 @@ class _LoginScreenState extends State<LoginScreen>
                       padding: const EdgeInsets.fromLTRB(24, 32, 24, 0),
                       child: Column(
                         children: [
-                          _buildFormSection(),
+                          AnimatedBuilder(
+                            animation: _shake,
+                            builder: (_, child) => Transform.translate(
+                              offset: Offset(_shake.value, 0),
+                              child: child,
+                            ),
+                            child: _buildFormSection(),
+                          ),
                           const SizedBox(height: 40),
                           _buildFooter(),
                           SizedBox(height: mq.padding.bottom + 24),
@@ -178,7 +196,11 @@ class _LoginScreenState extends State<LoginScreen>
       width: double.infinity,
       padding: EdgeInsets.only(top: mq.padding.top),
       decoration: const BoxDecoration(
-        color: AppColors.deepPurple,
+        gradient: LinearGradient(
+          colors: [AppColors.authGradStart, AppColors.authGradMid, AppColors.authGradEnd],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
         borderRadius: BorderRadius.vertical(
           bottom: Radius.circular(32),
         ),
@@ -194,7 +216,7 @@ class _LoginScreenState extends State<LoginScreen>
               height: 120,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.06),
+                color: Colors.white.withValues(alpha: 0.12),
               ),
             ),
           ),
@@ -206,7 +228,7 @@ class _LoginScreenState extends State<LoginScreen>
               height: 60,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.04),
+                color: Colors.white.withValues(alpha: 0.10),
               ),
             ),
           ),
@@ -218,7 +240,7 @@ class _LoginScreenState extends State<LoginScreen>
               height: 80,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.04),
+                color: Colors.white.withValues(alpha: 0.10),
               ),
             ),
           ),
@@ -249,6 +271,16 @@ class _LoginScreenState extends State<LoginScreen>
                   ),
                 ),
                 const SizedBox(height: 20),
+                Text(
+                  'SmartScreens',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white.withValues(alpha: 0.65),
+                    letterSpacing: 1.2,
+                  ),
+                ),
+                const SizedBox(height: 10),
                 const Text(
                   'Welcome back',
                   style: TextStyle(
@@ -261,7 +293,7 @@ class _LoginScreenState extends State<LoginScreen>
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Sign in to your Parent Guide account',
+                  'Sign in to your SmartScreens account',
                   style: TextStyle(
                     fontSize: 15,
                     color: Colors.white.withValues(alpha: 0.75),
@@ -287,7 +319,7 @@ class _LoginScreenState extends State<LoginScreen>
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: AppColors.deepPurple.withValues(alpha: 0.06),
+            color: AppColors.brandPurple.withValues(alpha: 0.06),
             blurRadius: 24,
             offset: const Offset(0, 8),
           ),
@@ -310,7 +342,25 @@ class _LoginScreenState extends State<LoginScreen>
             const SizedBox(height: 8),
             _buildPasswordField(),
 
-            const SizedBox(height: 28),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: GestureDetector(
+                onTap: () => AppToast.info(context, 'Password reset coming soon'),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    'Forgot password?',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.brandPurple,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
 
             // Submit
             _buildLoginButton(),
@@ -406,7 +456,7 @@ class _LoginScreenState extends State<LoginScreen>
           : null,
       suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
       filled: true,
-      fillColor: const Color(0xFFF7F6FA),
+      fillColor: const Color(0xFFF2F0FB),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
@@ -418,7 +468,7 @@ class _LoginScreenState extends State<LoginScreen>
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.deepPurple, width: 1.5),
+        borderSide: const BorderSide(color: AppColors.brandPurple, width: 1.5),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
@@ -432,37 +482,62 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   Widget _buildLoginButton() {
+    final bool active = _canSubmit && !_loading;
     return SizedBox(
       width: double.infinity,
       height: 52,
-      child: ElevatedButton(
-        onPressed: _canSubmit && !_loading ? _submit : null,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.deepPurple,
-          foregroundColor: Colors.white,
-          disabledBackgroundColor: AppColors.deepPurple.withValues(alpha: 0.4),
-          disabledForegroundColor: Colors.white.withValues(alpha: 0.7),
-          elevation: 0,
-          shape: RoundedRectangleBorder(
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 200),
+        opacity: active ? 1.0 : 0.48,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF9B72F8), AppColors.brandPurple, Color(0xFF5B36E8)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
             borderRadius: BorderRadius.circular(14),
+            boxShadow: active
+                ? [
+                    BoxShadow(
+                      color: AppColors.brandPurple.withValues(alpha: 0.35),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ]
+                : [],
+          ),
+          child: ElevatedButton(
+            onPressed: active ? _submit : null,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.transparent,
+              shadowColor: Colors.transparent,
+              foregroundColor: Colors.white,
+              disabledBackgroundColor: Colors.transparent,
+              disabledForegroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            child: _loading
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                    ),
+                  )
+                : const Text(
+                    'Sign in',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
           ),
         ),
-        child: _loading
-            ? const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                ),
-              )
-            : const Text(
-                'Sign in',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
       ),
     );
   }
@@ -473,27 +548,6 @@ class _LoginScreenState extends State<LoginScreen>
   Widget _buildFooter() {
     return Column(
       children: [
-        // Security note
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.lock_outline_rounded,
-              size: 14,
-              color: AppColors.secondaryText.withValues(alpha: 0.4),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              'Protected with end-to-end encryption',
-              style: TextStyle(
-                fontSize: 12,
-                color: AppColors.secondaryText.withValues(alpha: 0.4),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-
         // Sign up link
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -516,7 +570,7 @@ class _LoginScreenState extends State<LoginScreen>
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.deepPurple,
+                  color: AppColors.brandPurple,
                 ),
               ),
             ),

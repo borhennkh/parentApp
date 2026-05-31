@@ -1,11 +1,19 @@
 import 'package:flutter/material.dart';
 
-/// Brand & Color System for Parent Guide App
+/// Brand & Color System for SmartScreens
 /// Professional, trustworthy, and modern design
 class AppColors {
-  // Primary Brand Color
+  // Primary Brand Color (legacy — used in some older widgets)
   static const deepPurple = Color(0xFF5E548E);
   static const darkPurple = Color(0xFF4A4274);
+
+  // Brand violet — the vivid purple used throughout the app interior
+  static const brandPurple = Color(0xFF7A5AF8);
+
+  // Auth gradient — splash screen, login header, register header
+  static const authGradStart  = Color(0xFF160840);
+  static const authGradMid    = Color(0xFF3B1E8E);
+  static const authGradEnd    = Color(0xFF1A0A50);
   
   // Accent Color
   static const softTeal = Color(0xFF2EC4B6);

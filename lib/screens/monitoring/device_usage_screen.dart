@@ -1,21 +1,48 @@
-import 'dart:async';
-import 'dart:math' as math;
+import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../services/monitoring_service.dart';
-import '../../theme/app_colors.dart';
-import 'widgets/blocked_timeline.dart';
-import 'widgets/category_breakdown_card.dart';
+import '../../widgets/skeleton.dart';
 import 'widgets/common.dart';
-import 'widgets/hourly_chart.dart';
-import 'widgets/insights_card.dart';
-import 'widgets/range_toggle.dart';
-import 'widgets/report_app_item.dart';
-import 'widgets/usage_hero.dart';
-import 'widgets/weekly_bars.dart';
+import 'activity_history_screen.dart';
 
-/// Device Usage screen — READ-ONLY. Explains *behavior*; never controls apps.
+// ── palette ────────────────────────────────────────────────────────────────────
+const _kPurple  = Color(0xFF7A5AF8);
+const _kDark    = Color(0xFF2D1B69);
+const _kMuted   = Color(0xFF9893B4);
+const _kBg      = Color(0xFFF6F5FA);
+const _kRed     = Color(0xFFE53E3E);
+
+// ── helpers ────────────────────────────────────────────────────────────────────
+String _fmtMin(int ms) {
+  final m = (ms / 60000).round();
+  if (m <= 0) return '0m';
+  if (m < 60)  return '${m}m';
+  final rem = m % 60;
+  return rem == 0 ? '${m ~/ 60}h' : '${m ~/ 60}h ${rem}m';
+}
+
+String _fmtHour(int h) {
+  if (h == 0)   return '12A';
+  if (h < 12)   return '${h}A';
+  if (h == 12)  return '12P';
+  return '${h - 12}P';
+}
+
+Color _categoryColor(String? cat) => switch ((cat ?? '').toLowerCase()) {
+      'social'                    => const Color(0xFF4299E1),
+      'games' || 'gaming'         => const Color(0xFFED8936),
+      'entertainment' || 'video'  => const Color(0xFFE53E3E),
+      'education' || 'learning'   => const Color(0xFF38A169),
+      'productivity'              => const Color(0xFF805AD5),
+      'communication'             => const Color(0xFF3182CE),
+      _                           => _kPurple,
+    };
+
+// ── Screen ─────────────────────────────────────────────────────────────────────
+
 class DeviceUsageScreen extends StatefulWidget {
   final String parentId;
   final String childName;
@@ -30,433 +57,780 @@ class DeviceUsageScreen extends StatefulWidget {
   State<DeviceUsageScreen> createState() => _DeviceUsageScreenState();
 }
 
-class _DeviceUsageScreenState extends State<DeviceUsageScreen>
-    with SingleTickerProviderStateMixin {
+class _DeviceUsageScreenState extends State<DeviceUsageScreen> {
   final _svc = MonitoringService();
 
-  DjangoDevice? _device;
+  DjangoDevice?        _device;
   TodaySummaryPayload? _summary;
   bool _loading = true;
   bool _syncing = false;
-  bool _showWeekly = false;
-
-  late final AnimationController _fadeCtrl;
-  late final Animation<double> _fadeAnim;
 
   @override
   void initState() {
     super.initState();
-    _fadeCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 380),
-    );
-    _fadeAnim = CurvedAnimation(parent: _fadeCtrl, curve: Curves.easeOut);
     _bootstrap();
   }
 
-  @override
-  void dispose() {
-    _fadeCtrl.dispose();
-    super.dispose();
-  }
-
   Future<void> _bootstrap() async {
-    final list = await _svc.fetchDevices(widget.parentId);
+    final devices = await _svc.fetchDevices(widget.parentId);
     if (!mounted) return;
-    DjangoDevice? sel;
-    if (list.isNotEmpty) {
-      final name = widget.childName.toLowerCase();
-      final match = list.where((d) => (d.childName ?? '').toLowerCase() == name);
-      sel = match.isNotEmpty ? match.first : list.first;
+    DjangoDevice? dev;
+    if (devices.isNotEmpty) {
+      final name  = widget.childName.toLowerCase();
+      final match = devices.where((d) => (d.childName ?? '').toLowerCase() == name);
+      dev = match.isNotEmpty ? match.first : devices.first;
     }
-    setState(() => _device = sel);
+    setState(() => _device = dev);
     await _reload();
   }
 
-  Future<void> _reload({bool forceSync = true}) async {
+  Future<void> _reload() async {
     final dev = _device;
-    if (dev == null) {
-      setState(() => _loading = false);
-      return;
-    }
-
-    final firstLoad = _summary == null;
-    setState(() {
-      if (firstLoad) _loading = true;
-      _syncing = forceSync && !firstLoad;
-    });
-    _fadeCtrl.reset();
-
-    // Snapshot the current ingest timestamp so we can detect when a forced
-    // upload actually lands.
-    final previousUpload = _summary?.lastUploadAt ?? 0;
-
-    // Fire a SYNC_NOW request. The device agent picks it up within ~30s and
-    // uploads fresh usage. If the network is down, the request fails silently
-    // and we fall back to whatever the backend already has.
-    if (forceSync) {
-      unawaited(_svc.requestSync(dev.deviceId));
-    }
-
-    // Refresh device status (online / lastSeen) in parallel with summary.
-    final deviceFuture = _svc.fetchDevices(widget.parentId);
-    final summary = await _svc.fetchTodaySummary(dev.deviceId);
+    if (dev == null) { setState(() => _loading = false); return; }
+    setState(() => _loading = true);
+    final data = await _svc.fetchTodaySummary(dev.deviceId);
     if (!mounted) return;
-    setState(() {
-      _summary = summary;
-      _loading = false;
-    });
-    _fadeCtrl.forward();
-
-    // Swap in the refreshed device record once it arrives.
-    unawaited(deviceFuture.then((list) {
-      if (!mounted) return;
-      final updated = _matchDevice(list, dev.deviceId);
-      if (updated != null) setState(() => _device = updated);
-    }));
-
-    // Background polling: up to ~36s, every 3s. Stops as soon as the ingest
-    // timestamp advances past what we had before the sync request. Runs
-    // detached so the pull-to-refresh Future can complete immediately.
-    if (forceSync) {
-      unawaited(_pollForFreshData(dev.deviceId, previousUpload));
-    }
+    setState(() { _summary = data; _loading = false; });
   }
 
-  DjangoDevice? _matchDevice(List<DjangoDevice> list, String deviceId) {
-    for (final d in list) {
-      if (d.deviceId == deviceId) return d;
-    }
-    return null;
-  }
-
-  /// Returns a list of human-readable labels for permissions the kid has
-  /// revoked on the device. Empty list → enforcement is healthy.
-  List<String> _enforcementIssues(DjangoDevice? dev) {
-    if (dev == null) return const [];
-    final out = <String>[];
-    if (dev.accessibilityEnabled == false) out.add('Accessibility');
-    if (dev.usageAccessGranted == false) out.add('Usage Access');
-    if (dev.batteryIgnored == false) out.add('Battery exemption');
-    return out;
-  }
-
-  Future<void> _pollForFreshData(String deviceId, int previousUpload) async {
-    for (var attempt = 0; attempt < 12; attempt++) {
-      await Future<void>.delayed(const Duration(seconds: 3));
-      if (!mounted) return;
-      final latest = await _svc.fetchTodaySummary(deviceId);
-      if (!mounted) return;
-      if (latest != null) {
-        final advanced = (latest.lastUploadAt ?? 0) > previousUpload;
-        if (advanced) {
-          setState(() {
-            _summary = latest;
-            _syncing = false;
-          });
-          // Refresh device status so "Last seen" reflects the post-sync state.
-          unawaited(_svc.fetchDevices(widget.parentId).then((list) {
-            if (!mounted) return;
-            final updated = _matchDevice(list, deviceId);
-            if (updated != null) setState(() => _device = updated);
-          }));
-          return;
-        }
-      }
-    }
-    if (!mounted) return;
-    setState(() => _syncing = false);
-
-    // Sync timed out. Check device status to tell the parent *why*: offline
-    // device vs. slow upload.
-    final list = await _svc.fetchDevices(widget.parentId);
-    if (!mounted) return;
-    final updated = _matchDevice(list, deviceId);
-    if (updated != null) setState(() => _device = updated);
-    final offline = updated != null && !updated.isOnline;
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      duration: const Duration(seconds: 3),
-      behavior: SnackBarBehavior.floating,
-      content: Text(
-        offline
-            ? "Device is offline — showing last known data"
-            : "Sync took longer than expected — showing latest available data",
-      ),
-    ));
+  Future<void> _sync() async {
+    final dev = _device;
+    if (dev == null || _syncing) return;
+    setState(() => _syncing = true);
+    HapticFeedback.lightImpact();
+    await _svc.requestSync(dev.deviceId);
+    await Future.delayed(const Duration(seconds: 3));
+    await _reload();
+    if (mounted) setState(() => _syncing = false);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.lightPurpleTint,
-      appBar: AppBar(
-        backgroundColor: AppColors.lightPurpleTint,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              widget.childName.isNotEmpty ? widget.childName : 'Device usage',
-              style: const TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 17,
-                color: AppColors.primaryText,
+      backgroundColor: _kBg,
+      body: RefreshIndicator(
+        color: _kPurple,
+        onRefresh: _reload,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+          slivers: [
+            _buildHeader(),
+            if (_loading)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: UsageSkeleton(),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+                sliver: SliverList(
+                  delegate: SliverChildListDelegate(_buildBody()),
+                ),
               ),
-            ),
-            if (_device != null) _DeviceStatusLine(device: _device!),
           ],
         ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: IconButton(
-              icon: _syncing
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        color: AppColors.deepPurple,
-                        strokeWidth: 2.2,
+      ),
+    );
+  }
+
+  // ── header ─────────────────────────────────────────────────────────────────
+
+  SliverToBoxAdapter _buildHeader() {
+    final todayMs   = _summary?.todayScreenTime ?? 0;
+    final label     = _summary?.usageLabel ?? '';
+    final syncTs    = _summary?.lastUploadAt;
+    final isOnline  = _device?.isOnline ?? false;
+
+    return SliverToBoxAdapter(
+      child: Stack(
+        children: [
+          Container(
+            height: 200,
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Color(0xFF8B6FF8), Color(0xFF5840D4)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+          ),
+          // Decorative blobs
+          Positioned(top: -40, right: -30,
+              child: Container(width: 160, height: 160,
+                  decoration: BoxDecoration(shape: BoxShape.circle,
+                      color: Colors.white.withAlpha(12)))),
+          Positioned(bottom: 0, left: 20,
+              child: Container(width: 80, height: 80,
+                  decoration: BoxDecoration(shape: BoxShape.circle,
+                      color: Colors.white.withAlpha(8)))),
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 18, 16, 22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      GestureDetector(
+                        onTap: () => Navigator.pop(context),
+                        child: Container(
+                          width: 36, height: 36,
+                          margin: const EdgeInsets.only(right: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withAlpha(28),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.arrow_back_ios_new_rounded,
+                              size: 15, color: Colors.white),
+                        ),
                       ),
-                    )
-                  : const Icon(Icons.refresh_rounded),
-              color: AppColors.deepPurple,
-              tooltip: _syncing ? 'Syncing with device…' : 'Refresh',
-              onPressed: (_loading || _syncing) ? null : _reload,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Screen Time',
+                                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900,
+                                    color: Colors.white, letterSpacing: -0.5)),
+                            Text(
+                              widget.childName.isNotEmpty ? widget.childName : 'No device',
+                              style: TextStyle(fontSize: 12,
+                                  color: Colors.white.withAlpha(180),
+                                  fontWeight: FontWeight.w500),
+                            ),
+                          ],
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: _sync,
+                        child: Container(
+                          width: 36, height: 36,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withAlpha(28),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: _syncing
+                              ? const Padding(padding: EdgeInsets.all(8),
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                              : const Icon(Icons.sync_rounded, size: 17, color: Colors.white),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  // Big time number
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(_fmtMin(todayMs),
+                          style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w900,
+                              color: Colors.white, letterSpacing: -1.5, height: 1)),
+                      const SizedBox(width: 10),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (label.isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withAlpha(30),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(label.toUpperCase(),
+                                    style: const TextStyle(fontSize: 10,
+                                        fontWeight: FontWeight.w800, color: Colors.white,
+                                        letterSpacing: 0.8)),
+                              ),
+                            const SizedBox(height: 4),
+                            Row(children: [
+                              Container(width: 6, height: 6,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: isOnline
+                                        ? const Color(0xFF68D391)
+                                        : Colors.white.withAlpha(80),
+                                  )),
+                              const SizedBox(width: 5),
+                              Text(
+                                syncTs != null ? _fmtSyncTs(syncTs) : (isOnline ? 'Live' : 'Offline'),
+                                style: TextStyle(fontSize: 11,
+                                    color: Colors.white.withAlpha(180)),
+                              ),
+                            ]),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ],
       ),
-      body: _loading
-          ? const Center(
-              child: CircularProgressIndicator(
-                color: AppColors.deepPurple,
-                strokeWidth: 2.5,
-              ),
-            )
-          : _device == null
-              ? const NoDeviceView()
-              : FadeTransition(
-                  opacity: _fadeAnim,
-                  child: RefreshIndicator(
-                    color: AppColors.deepPurple,
-                    onRefresh: _reload,
-                    child: _buildBody(),
-                  ),
-                ),
     );
   }
 
-  Widget _buildBody() {
-    final s = _summary;
-    final enforcementIssues = _enforcementIssues(_device);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
-      children: [
-        if (enforcementIssues.isNotEmpty) ...[
-          _EnforcementBanner(issues: enforcementIssues),
-          const SizedBox(height: 14),
-        ],
-        UsageHero(summary: s, syncing: _syncing),
-        const SizedBox(height: 14),
-        RangeToggle(
-          showWeekly: _showWeekly,
-          onChanged: (v) => setState(() => _showWeekly = v),
-        ),
-        const SizedBox(height: 14),
-        if (!_showWeekly) ...[
-          HourlyChart(
-            buckets: s?.hourlyData ?? const [],
-            peakLabel: s?.peakHourLabel,
-            firstUseTs: s?.firstUseTs,
-            lastUseTs: s?.lastUseTs,
+  String _fmtSyncTs(int epochMs) {
+    final diff = DateTime.now().difference(
+        DateTime.fromMillisecondsSinceEpoch(epochMs));
+    if (diff.inMinutes < 1)  return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    return '${diff.inHours}h ago';
+  }
+
+  // ── body ───────────────────────────────────────────────────────────────────
+
+  List<Widget> _buildBody() {
+    if (_device == null) {
+      return [_NoDeviceCard()];
+    }
+    if (_summary == null) {
+      return [_NoDataCard()];
+    }
+    final s = _summary!;
+    return [
+      _buildCompareRow(s),
+      const SizedBox(height: 20),
+      _buildHourlyChart(s.hourlyData, s.peakHour),
+      const SizedBox(height: 20),
+      _buildWeeklyBars(s.weeklyData),
+      const SizedBox(height: 20),
+      if (s.categoryBreakdown.isNotEmpty) ...[
+        _buildCategorySection(s.categoryBreakdown),
+        const SizedBox(height: 20),
+      ],
+      if (s.topApps.isNotEmpty) ...[
+        _buildTopAppsSection(s.topApps),
+        const SizedBox(height: 20),
+      ],
+      if (s.insights.isNotEmpty) ...[
+        _buildInsightsSection(s.insights),
+        const SizedBox(height: 20),
+      ],
+      _buildBlockedCard(s.totalBlockedToday),
+    ];
+  }
+
+  // ── compare row ────────────────────────────────────────────────────────────
+
+  Widget _buildCompareRow(TodaySummaryPayload s) {
+    final delta   = s.todayScreenTime - s.yesterdayScreenTime;
+    final deltaUp = delta > 0;
+
+    return Row(children: [
+      Expanded(child: _SmallStatCard(
+          label: 'Yesterday', value: _fmtMin(s.yesterdayScreenTime),
+          icon: Icons.history_rounded, iconColor: _kMuted)),
+      const SizedBox(width: 10),
+      Expanded(child: _SmallStatCard(
+          label: 'vs Yesterday',
+          value: delta == 0 ? '—'
+              : '${deltaUp ? '+' : ''}${_fmtMin(delta.abs())}',
+          icon: deltaUp ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+          iconColor: deltaUp ? _kRed : const Color(0xFF38A169))),
+      const SizedBox(width: 10),
+      Expanded(child: _SmallStatCard(
+          label: 'Weekly avg', value: _fmtMin(s.weeklyAverage),
+          icon: Icons.bar_chart_rounded, iconColor: _kPurple)),
+    ]);
+  }
+
+  // ── hourly chart ───────────────────────────────────────────────────────────
+
+  Widget _buildHourlyChart(List<HourlyBucket> hourly, int? peakHour) {
+    return _SectionCard(
+      title: 'Usage by Hour',
+      trailing: peakHour != null
+          ? Row(mainAxisSize: MainAxisSize.min, children: [
+              Container(width: 6, height: 6,
+                  decoration: const BoxDecoration(color: _kPurple, shape: BoxShape.circle)),
+              const SizedBox(width: 5),
+              Text('Peak ${_fmtHour(peakHour)}',
+                  style: const TextStyle(fontSize: 11, color: _kMuted, fontWeight: FontWeight.w600)),
+            ])
+          : null,
+      child: _HourlyBarChart(buckets: hourly, peakHour: peakHour),
+    );
+  }
+
+  // ── weekly bars ────────────────────────────────────────────────────────────
+
+  Widget _buildWeeklyBars(List<WeeklyDay> weekly) {
+    return _SectionCard(
+      title: '7-Day Overview',
+      child: _WeeklyBarChart(days: weekly),
+    );
+  }
+
+  // ── category breakdown ────────────────────────────────────────────────────
+
+  Widget _buildCategorySection(List<CategoryBreakdown> cats) {
+    return _SectionCard(
+      title: 'By Category',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── stacked pill bar ──
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(
+              height: 14,
+              child: Row(
+                children: cats.map((c) {
+                  return Flexible(
+                    flex: max(1, c.percent.round()),
+                    child: Container(color: _categoryColor(c.category)),
+                  );
+                }).toList(),
+              ),
+            ),
           ),
           const SizedBox(height: 14),
-          if (s != null && s.categoryBreakdown.isNotEmpty) ...[
-            CategoryBreakdownCard(breakdown: s.categoryBreakdown),
-            const SizedBox(height: 14),
-          ],
-          if (s != null && s.topApps.isNotEmpty) ...[
-            _TopAppsCard(summary: s),
-            const SizedBox(height: 14),
-          ],
-        ] else ...[
-          WeeklyBars(data: s?.weeklyData ?? const []),
-          const SizedBox(height: 14),
-          if (s != null && s.categoryBreakdown.isNotEmpty) ...[
-            CategoryBreakdownCard(breakdown: s.categoryBreakdown),
-            const SizedBox(height: 14),
-          ],
+          // ── legend ──
+          Wrap(
+            spacing: 14,
+            runSpacing: 10,
+            children: cats.map((c) {
+              final color = _categoryColor(c.category);
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8, height: 8,
+                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    c.category,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
+                        color: _kDark),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '${c.percent.toStringAsFixed(0)}%',
+                    style: const TextStyle(fontSize: 11, color: _kMuted),
+                  ),
+                ],
+              );
+            }).toList(),
+          ),
         ],
-        if (s != null && s.insights.isNotEmpty) ...[
-          InsightsCard(insights: s.insights),
-          const SizedBox(height: 14),
-        ],
-        BlockedTimeline(
-          attempts: s?.recentBlockedAttempts ?? const [],
-          totalAll: s?.totalBlockedAll ?? 0,
+      ),
+    );
+  }
+
+  // ── top apps ──────────────────────────────────────────────────────────────
+
+  Widget _buildTopAppsSection(List<AppStat> apps) {
+    final maxTime = apps.fold(0, (m, a) => max(m, a.time));
+
+    return _SectionCard(
+      title: 'Top Apps',
+      child: Column(
+        children: apps.take(8).toList().asMap().entries.map((e) {
+          final i   = e.key;
+          final app = e.value;
+          final pct = maxTime > 0 ? app.time / maxTime : 0.0;
+          final isLast = i == (apps.length > 8 ? 7 : apps.length - 1);
+
+          return Column(children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(children: [
+                AppIconView(iconBase64: app.icon, size: 40),
+                const SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(app.name,
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                          color: _kDark),
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 4),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: pct.clamp(0.0, 1.0),
+                      minHeight: 5,
+                      backgroundColor: _kPurple.withAlpha(18),
+                      valueColor: const AlwaysStoppedAnimation<Color>(_kPurple),
+                    ),
+                  ),
+                ])),
+                const SizedBox(width: 12),
+                Text(_fmtMin(app.time),
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800,
+                        color: _kDark)),
+              ]),
+            ),
+            if (!isLast)
+              Divider(height: 1, color: const Color(0xFFE8E6F0).withAlpha(150)),
+          ]);
+        }).toList(),
+      ),
+    );
+  }
+
+  // ── insights ──────────────────────────────────────────────────────────────
+
+  Widget _buildInsightsSection(List<InsightItem> insights) {
+    Color sevColor(String s) => switch (s) {
+          'high'   => _kRed,
+          'medium' => const Color(0xFFD69E2E),
+          _        => _kPurple,
+        };
+
+    return _SectionCard(
+      title: 'Insights',
+      child: Column(
+        children: insights.map((it) {
+          final c = sevColor(it.severity);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Container(
+                width: 32, height: 32,
+                decoration: BoxDecoration(color: c.withAlpha(20),
+                    borderRadius: BorderRadius.circular(9)),
+                child: Icon(Icons.lightbulb_outline_rounded, color: c, size: 16),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(it.text,
+                    style: const TextStyle(fontSize: 13, color: _kDark, height: 1.4)),
+              )),
+            ]),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  // ── blocked card ──────────────────────────────────────────────────────────
+
+  Widget _buildBlockedCard(int blockedToday) {
+    final pid       = _profile();
+    final childName = widget.childName;
+    return GestureDetector(
+      onTap: pid == null ? null : () {
+        Navigator.push(context, MaterialPageRoute(
+          builder: (_) => ActivityHistoryScreen(
+            parentId: pid,
+            childName: childName,
+          ),
+        ));
+      },
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: _kRed.withAlpha(12),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: _kRed.withAlpha(40)),
         ),
-      ],
+        child: Row(children: [
+          Container(
+            width: 44, height: 44,
+            decoration: BoxDecoration(color: _kRed.withAlpha(22),
+                borderRadius: BorderRadius.circular(13)),
+            child: const Icon(Icons.block_rounded, color: _kRed, size: 22),
+          ),
+          const SizedBox(width: 14),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Blocked Attempts',
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _kDark)),
+            const SizedBox(height: 2),
+            Text('$blockedToday blocked today · tap to see full history',
+                style: const TextStyle(fontSize: 12, color: _kMuted)),
+          ])),
+          const Icon(Icons.chevron_right_rounded, color: _kMuted, size: 20),
+        ]),
+      ),
+    );
+  }
+
+  String? _profile() => widget.parentId.isNotEmpty ? widget.parentId : null;
+}
+
+// ── Hourly bar chart ──────────────────────────────────────────────────────────
+
+class _HourlyBarChart extends StatelessWidget {
+  final List<HourlyBucket> buckets;
+  final int? peakHour;
+
+  const _HourlyBarChart({required this.buckets, this.peakHour});
+
+  @override
+  Widget build(BuildContext context) {
+    final byHour  = {for (final b in buckets) b.hour: b};
+    final maxMs   = buckets.fold(0, (m, b) => max(m, b.timeMs));
+    final nowHour = DateTime.now().hour;
+
+    return SizedBox(
+      height: 120,
+      child: LayoutBuilder(
+        builder: (ctx, box) {
+          final barW  = box.maxWidth / 24;
+          final nowX  = nowHour * barW + barW / 2 - 0.5;
+
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // Bars row
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: List.generate(24, (h) {
+                  final b      = byHour[h];
+                  final ms     = b?.timeMs ?? 0;
+                  final pct    = maxMs > 0 ? ms / maxMs : 0.0;
+                  final cat    = b?.topCategory;
+                  final isPeak = h == peakHour;
+
+                  return Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 400),
+                            curve: Curves.easeOut,
+                            height: ms == 0 ? 3 : (pct * 90).clamp(3.0, 90.0),
+                            decoration: BoxDecoration(
+                              color: isPeak
+                                  ? _kPurple
+                                  : (ms == 0
+                                      ? const Color(0xFFE8E6F0)
+                                      : _categoryColor(cat)),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          if (h % 4 == 0)
+                            Text(_fmtHour(h),
+                                style: const TextStyle(fontSize: 8, color: _kMuted))
+                          else
+                            const SizedBox(height: 9),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ),
+              // "Now" hairline
+              Positioned(
+                left: nowX,
+                top: 0,
+                bottom: 13,
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 3, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: _kPurple,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                      child: const Text('Now',
+                          style: TextStyle(
+                              fontSize: 6,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.2)),
+                    ),
+                    Expanded(
+                      child: Container(
+                          width: 1,
+                          color: _kPurple.withAlpha(55)),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
 
-class _EnforcementBanner extends StatelessWidget {
-  final List<String> issues;
-  const _EnforcementBanner({required this.issues});
+// ── Weekly bar chart ──────────────────────────────────────────────────────────
 
-  String _message() {
-    if (issues.length == 1) {
-      if (issues.first == 'Battery exemption') {
-        return 'Battery optimization is active — parental controls may pause in the background.';
-      }
-      return '${issues.first} is disabled on the device — enforcement is not active.';
+class _WeeklyBarChart extends StatelessWidget {
+  final List<WeeklyDay> days;
+  const _WeeklyBarChart({required this.days});
+
+  @override
+  Widget build(BuildContext context) {
+    if (days.isEmpty) {
+      return const SizedBox(height: 80,
+          child: Center(child: Text('No weekly data', style: TextStyle(color: _kMuted))));
     }
-    return 'Several protections are disabled on the device: ${issues.join(", ")}.';
+    final maxMs = days.fold(0, (m, d) => max(m, d.screenTime));
+
+    return SizedBox(
+      height: 100,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: days.map((d) {
+          final pct     = maxMs > 0 ? d.screenTime / maxMs : 0.0;
+          final isToday = d.isToday;
+
+          return Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (isToday)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Container(
+                        width: 4, height: 4,
+                        decoration: const BoxDecoration(
+                            color: _kPurple, shape: BoxShape.circle),
+                      ),
+                    ),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 400),
+                    curve: Curves.easeOut,
+                    height: d.screenTime == 0 ? 4 : (pct * 72).clamp(4.0, 72.0),
+                    decoration: BoxDecoration(
+                      gradient: isToday
+                          ? const LinearGradient(
+                              colors: [Color(0xFF8B6FF8), Color(0xFF5840D4)],
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter)
+                          : null,
+                      color: isToday ? null : _kPurple.withAlpha(40),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(d.dayLabel,
+                      style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: isToday ? FontWeight.w800 : FontWeight.w500,
+                          color: isToday ? _kPurple : _kMuted)),
+                ],
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
   }
+}
+
+// ── Shared sub-widgets ────────────────────────────────────────────────────────
+
+class _SectionCard extends StatelessWidget {
+  final String  title;
+  final Widget  child;
+  final Widget? trailing;
+
+  const _SectionCard({required this.title, required this.child, this.trailing});
 
   @override
   Widget build(BuildContext context) {
     return Container(
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: AppColors.softRed.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.softRed.withOpacity(0.5)),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [BoxShadow(color: Color(0x08000000), blurRadius: 14, offset: Offset(0, 3))],
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(
-            Icons.shield_outlined,
-            size: 20,
-            color: AppColors.softRed,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Enforcement disabled on device',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                    color: AppColors.softRed,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _message(),
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    height: 1.35,
-                    color: AppColors.primaryText,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          Row(children: [
+            Expanded(child: Text(title,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _kDark))),
+            if (trailing != null) trailing!,
+          ]),
+          const SizedBox(height: 16),
+          child,
         ],
       ),
     );
   }
 }
 
-class _DeviceStatusLine extends StatelessWidget {
-  final DjangoDevice device;
-  const _DeviceStatusLine({required this.device});
+class _SmallStatCard extends StatelessWidget {
+  final String   label;
+  final String   value;
+  final IconData icon;
+  final Color    iconColor;
 
-  String _relative(DateTime seen) {
-    final diff = DateTime.now().difference(seen);
-    if (diff.inSeconds < 60) return 'just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return '${diff.inDays}d ago';
-  }
+  const _SmallStatCard({required this.label, required this.value,
+      required this.icon, required this.iconColor});
 
   @override
   Widget build(BuildContext context) {
-    final online = device.isOnline;
-    String label;
-    if (online) {
-      label = 'Online';
-    } else {
-      final raw = device.lastSeen;
-      DateTime? seen;
-      if (raw != null && raw.isNotEmpty) {
-        seen = DateTime.tryParse(raw)?.toLocal();
-      }
-      label = seen != null ? 'Last seen ${_relative(seen)}' : 'Offline';
-    }
-
-    final color = online ? const Color(0xFF43A047) : AppColors.secondaryText;
-    return Padding(
-      padding: const EdgeInsets.only(top: 2),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              color: color,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.15,
-              fontFeatures: kNumFeatures,
-            ),
-          ),
-        ],
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [BoxShadow(color: Color(0x08000000), blurRadius: 14, offset: Offset(0, 3))],
       ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(width: 30, height: 30,
+            decoration: BoxDecoration(color: iconColor.withAlpha(18),
+                borderRadius: BorderRadius.circular(9)),
+            child: Icon(icon, color: iconColor, size: 15)),
+        const SizedBox(height: 10),
+        Text(value,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _kDark, height: 1),
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+        const SizedBox(height: 3),
+        Text(label,
+            style: const TextStyle(fontSize: 10, color: _kMuted),
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+      ]),
     );
   }
 }
 
-class _TopAppsCard extends StatelessWidget {
-  final TodaySummaryPayload summary;
-
-  const _TopAppsCard({required this.summary});
-
+class _NoDeviceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final apps = summary.topApps;
-    final maxTime = apps.fold<int>(0, (acc, a) => math.max(acc, a.time));
+    return Container(
+      margin: const EdgeInsets.only(top: 30),
+      padding: const EdgeInsets.all(28),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+      child: const Column(children: [
+        Icon(Icons.devices_outlined, size: 44, color: _kMuted),
+        SizedBox(height: 12),
+        Text('No device linked',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _kDark)),
+        SizedBox(height: 6),
+        Text('Link a child device to see screen time',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: _kMuted)),
+      ]),
+    );
+  }
+}
 
-    return SectionCard(
-      title: 'Top apps today',
-      child: Column(
-        children: apps.asMap().entries.map((entry) {
-          final i = entry.key;
-          final app = entry.value;
-          final frac = maxTime > 0 ? app.time / maxTime : 0.0;
-          final isLast = i == apps.length - 1;
-
-          return Column(
-            children: [
-              ReportAppItem(
-                appName: app.name,
-                iconBase64: app.icon,
-                timeMs: app.time,
-                progress: frac,
-                animationDelayMs: i * 60,
-                sessionCount: app.sessionCount,
-                longestSessionMs: app.longestSessionMs,
-              ),
-              if (!isLast)
-                Divider(height: 1, color: AppColors.border.withOpacity(0.6)),
-            ],
-          );
-        }).toList(),
-      ),
+class _NoDataCard extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(top: 30),
+      padding: const EdgeInsets.all(28),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+      child: const Column(children: [
+        Icon(Icons.bar_chart_rounded, size: 44, color: _kMuted),
+        SizedBox(height: 12),
+        Text('No data yet',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _kDark)),
+        SizedBox(height: 6),
+        Text('Pull down to refresh, or wait for the device to sync.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: _kMuted)),
+      ]),
     );
   }
 }

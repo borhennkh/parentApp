@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../theme/app_colors.dart';
 import '../../services/child_service.dart';
 import '../../models/child_profile.dart';
+import '../../widgets/toast.dart';
 import 'link_device_screen.dart';
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -291,15 +292,7 @@ class _AddChildProfileScreenState extends State<AddChildProfileScreen>
       Navigator.pop(context, confirmed ?? child);
     } on CreateChildException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: const Color(0xFFDC4444),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        ),
-      );
+      AppToast.error(context, e.message);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }

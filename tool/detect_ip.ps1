@@ -28,24 +28,27 @@ if (-not $ip) {
     $ip = "10.0.2.2"
 }
 
-$keycloakUrl = "http://${ip}:8080"
-$backendUrl  = "http://${ip}:3000"
-$djangoUrl   = "http://${ip}:8001/api"
+$keycloakUrl    = "http://${ip}:8080"
+$backendUrl     = "http://${ip}:3000"
+$djangoUrl      = "http://${ip}:8001/api"
+$storytellerUrl = "http://${ip}:3001"
 
 # --- Write .flutter-define.json (read by flutter --dart-define-from-file) ---
 $json = @{
-    KEYCLOAK_BASE_URL = $keycloakUrl
-    BACKEND_BASE_URL  = $backendUrl
-    DJANGO_BASE_URL   = $djangoUrl
+    KEYCLOAK_BASE_URL    = $keycloakUrl
+    BACKEND_BASE_URL     = $backendUrl
+    DJANGO_BASE_URL      = $djangoUrl
+    STORYTELLER_BASE_URL = $storytellerUrl
 } | ConvertTo-Json
 
 $outFile = Join-Path $root ".flutter-define.json"
 $json | Set-Content -Path $outFile -Encoding UTF8
 
 Write-Host "OK  IP detected  : $ip"          -ForegroundColor Cyan
-Write-Host "OK  Keycloak URL : $keycloakUrl" -ForegroundColor Green
-Write-Host "OK  Backend URL  : $backendUrl"  -ForegroundColor Green
-Write-Host "OK  Django URL   : $djangoUrl"   -ForegroundColor Green
+Write-Host "OK  Keycloak URL    : $keycloakUrl"    -ForegroundColor Green
+Write-Host "OK  Backend URL     : $backendUrl"     -ForegroundColor Green
+Write-Host "OK  Django URL      : $djangoUrl"      -ForegroundColor Green
+Write-Host "OK  Storyteller URL : $storytellerUrl" -ForegroundColor Green
 Write-Host "OK  Written to   : .flutter-define.json" -ForegroundColor DarkGray
 
 exit 0

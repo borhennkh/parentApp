@@ -27,4 +27,12 @@ class AppConfig {
       defaultValue: 'http://10.0.2.2:8001/api',
     );
   }
+
+  static String get storytellerBaseUrl {
+    if (kIsWeb) return 'http://localhost:3001';
+    return const String.fromEnvironment(
+      'STORYTELLER_BASE_URL',
+      defaultValue: 'http://10.0.2.2:3001',
+    );
+  }
 }

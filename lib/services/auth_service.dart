@@ -16,20 +16,22 @@ class AuthService {
     debugPrint("🔐🔐🔐 AUTH >>> $message");
   }
 
-  // Decode the JWT locally and extract the 'sub' claim (Keycloak user ID).
-  // The backend no longer includes keycloakId in the response DTO.
-  String? _extractSubFromToken(String token) {
+  // Decode the JWT payload (middle segment) into a map of claims.
+  Map<String, dynamic>? _decodeJwtPayload(String token) {
     try {
       final parts = token.split('.');
       if (parts.length != 3) return null;
       final normalized = base64Url.normalize(parts[1]);
-      final decoded = utf8.decode(base64Url.decode(normalized));
-      final map = jsonDecode(decoded) as Map<String, dynamic>;
-      return map['sub'] as String?;
+      final decoded    = utf8.decode(base64Url.decode(normalized));
+      return jsonDecode(decoded) as Map<String, dynamic>;
     } catch (_) {
       return null;
     }
   }
+
+  // kept for back-compat with existing callers outside this file
+  String? _extractSubFromToken(String token) =>  // ignore: unused_element
+      _decodeJwtPayload(token)?['sub'] as String?;
 
   Future<bool> login(String email, String password) async {
     final url = Uri.parse(
@@ -102,7 +104,9 @@ class AuthService {
     }
   }
 
-  // Register new user directly in Keycloak
+  // Register a new parent through the backend's secured server-side endpoint.
+  // The backend holds the Keycloak admin credentials in environment variables
+  // and performs the admin-API call chain on behalf of the client.
   Future<Map<String, dynamic>> register({
     required String firstName,
     required String lastName,
@@ -110,180 +114,75 @@ class AuthService {
     required String password,
   }) async {
     _log("═══════════════════════════════════════════");
-    _log("📝 KEYCLOAK REGISTRATION ATTEMPT");
+    _log("📝 REGISTRATION VIA BACKEND");
     _log("═══════════════════════════════════════════");
-    _log("First Name: $firstName");
-    _log("Last Name: $lastName");
     _log("Email: $email");
-    _log("───────────────────────────────────────────");
+
+    final url = Uri.parse("${AppConfig.backendBaseUrl}/auth/register");
 
     try {
-      // Step 1: Get admin access token
-      _log("Step 1: Getting admin token...");
-      final adminTokenUrl = Uri.parse(
-        "${AppConfig.keycloakBaseUrl}/realms/master/protocol/openid-connect/token",
-      );
-
-      final adminTokenResponse = await http.post(
-        adminTokenUrl,
-        headers: {"Content-Type": "application/x-www-form-urlencoded"},
-        body: {
-          "grant_type": "password",
-          "client_id": "admin-cli",
-          "username": "admin",
-          "password": "admin",
-        },
-      ).timeout(const Duration(seconds: 10));
-
-      if (adminTokenResponse.statusCode != 200) {
-        _log("❌ Failed to get admin token");
-        _log("Status: ${adminTokenResponse.statusCode}");
-        _log("Response: ${adminTokenResponse.body}");
-        _log("═══════════════════════════════════════════");
-        return {
-          'success': false,
-          'message': 'Registration service unavailable. Please contact support.',
-        };
-      }
-
-      final adminTokenData = jsonDecode(adminTokenResponse.body);
-      final adminToken = adminTokenData['access_token'];
-      _log("✅ Admin token obtained");
-
-      // Step 2: Create user in Keycloak
-      _log("Step 2: Creating user in Keycloak...");
-      final username = email.split('@')[0];
-      
-      final createUserUrl = Uri.parse(
-        "${AppConfig.keycloakBaseUrl}/admin/realms/$realm/users",
-      );
-
-      final createUserResponse = await http.post(
-        createUserUrl,
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": "Bearer $adminToken",
-        },
+      final response = await http.post(
+        url,
+        headers: {"Content-Type": "application/json"},
         body: jsonEncode({
-          "username": username,
-          "email": email,
           "firstName": firstName,
-          "lastName": lastName,
-          "enabled": true,
-          "emailVerified": true,
-          "credentials": [
-            {
-              "type": "password",
-              "value": password,
-              "temporary": false,
-            }
-          ],
+          "lastName":  lastName,
+          "email":     email,
+          "password":  password,
         }),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 15));
 
-      _log("Create user response: ${createUserResponse.statusCode}");
+      _log("📥 Status: ${response.statusCode}");
 
-      if (createUserResponse.statusCode == 201) {
-        _log("✅ User created successfully");
-        
-        // Extract user ID from Location header
-        final location = createUserResponse.headers['location'];
-        String? userId;
-        if (location != null) {
-          userId = location.split('/').last;
-          _log("User ID: $userId");
-
-          // Step 3: Assign PARENT role
-          _log("Step 3: Assigning PARENT role...");
-          
-          // Get PARENT role ID
-          final getRoleUrl = Uri.parse(
-            "${AppConfig.keycloakBaseUrl}/admin/realms/$realm/roles/PARENT",
-          );
-          
-          final getRoleResponse = await http.get(
-            getRoleUrl,
-            headers: {
-              "Authorization": "Bearer $adminToken",
-            },
-          ).timeout(const Duration(seconds: 10));
-
-          if (getRoleResponse.statusCode == 200) {
-            final roleData = jsonDecode(getRoleResponse.body);
-            final roleId = roleData['id'];
-            final roleName = roleData['name'];
-            
-            // Assign role to user
-            final assignRoleUrl = Uri.parse(
-              "${AppConfig.keycloakBaseUrl}/admin/realms/$realm/users/$userId/role-mappings/realm",
-            );
-            
-            final assignRoleResponse = await http.post(
-              assignRoleUrl,
-              headers: {
-                "Content-Type": "application/json",
-                "Authorization": "Bearer $adminToken",
-              },
-              body: jsonEncode([
-                {
-                  "id": roleId,
-                  "name": roleName,
-                }
-              ]),
-            ).timeout(const Duration(seconds: 10));
-
-            if (assignRoleResponse.statusCode == 204) {
-              _log("✅ PARENT role assigned");
-            } else {
-              _log("⚠️  Role assignment failed but user created");
-            }
-          }
-        }
-
-        _log("✅ REGISTRATION SUCCESS");
+      if (response.statusCode == 201) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        _log("✅ REGISTRATION SUCCESS  (keycloakUserId=${data['keycloakUserId']})");
         _log("═══════════════════════════════════════════");
-        
         return {
           'success': true,
           'message': 'Registration successful! You can now login.',
-          'userId': userId,
+          'userId':  data['keycloakUserId'],
         };
-      } else if (createUserResponse.statusCode == 409) {
-        _log("❌ CONFLICT - Email or username already exists");
+      }
+
+      if (response.statusCode == 409) {
+        _log("❌ CONFLICT — Email already registered");
         _log("═══════════════════════════════════════════");
-        
         return {
           'success': false,
           'message': 'Email already registered. Please use a different email.',
         };
-      } else {
-        _log("❌ REGISTRATION FAILED");
-        _log("Status: ${createUserResponse.statusCode}");
-        _log("Response: ${createUserResponse.body}");
-        _log("═══════════════════════════════════════════");
-        
-        return {
-          'success': false,
-          'message': 'Registration failed. Please try again.',
-        };
       }
+
+      // 400 / 502 / 503 — surface backend message if available
+      final message = _extractRegisterMessage(response.body, response.statusCode);
+      _log("❌ REGISTRATION FAILED: $message");
+      _log("═══════════════════════════════════════════");
+      return {'success': false, 'message': message};
     } catch (e) {
-      _log("❌ ERROR DURING REGISTRATION:");
-      _log("Error type: ${e.runtimeType}");
-      _log("Error message: $e");
+      _log("❌ NETWORK ERROR DURING REGISTRATION: $e");
       _log("═══════════════════════════════════════════");
-      _log("⚠️  TROUBLESHOOTING:");
-      _log("1. Make sure Keycloak is running on ${AppConfig.keycloakBaseUrl}");
-      _log("2. Verify admin credentials (admin/admin)");
-      _log("3. Check network connectivity");
-      _log("4. Ensure PARENT role exists in Keycloak realm");
-      _log("═══════════════════════════════════════════");
-      
       return {
         'success': false,
         'message': 'Network error. Please check your connection and try again.',
       };
     }
+  }
+
+  String _extractRegisterMessage(String body, int statusCode) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) {
+        final msg = decoded['message'];
+        if (msg is List && msg.isNotEmpty) return msg.first as String;
+        if (msg is String) return msg;
+      }
+    } catch (_) {}
+    return switch (statusCode) {
+      400 => 'Invalid registration data. Please check the form and try again.',
+      503 => 'Registration service is temporarily unavailable. Please try again.',
+      _   => 'Registration failed. Please try again.',
+    };
   }
 
   Future<String?> getAccessToken() async {
@@ -448,7 +347,12 @@ class AuthService {
         // Backend no longer returns keycloakId in the response DTO (security).
         // Decode it locally from the stored JWT and inject it into the map so
         // the rest of the app (onboarding routing, SharedPreferences keys) keeps working.
-        data['keycloakId'] = _extractSubFromToken(accessToken ?? '') ?? '';
+        final jwtPayload = _decodeJwtPayload(accessToken);
+        data['keycloakId'] = jwtPayload?['sub']            as String? ?? '';
+        // Inject display name and email from JWT claims (stored in Keycloak).
+        data['name']       = jwtPayload?['given_name']     as String?
+                          ?? jwtPayload?['name']           as String? ?? '';
+        data['email']      = jwtPayload?['email']          as String? ?? '';
 
         _log("✅ PARENT PROFILE FETCHED SUCCESSFULLY");
         _log("Parent ID: ${data['id']}");
@@ -543,6 +447,84 @@ class AuthService {
       _log("Error: $e");
       _log("═══════════════════════════════════════════");
       return false;
+    }
+  }
+
+  // ── Profile update (backend-mediated) ─────────────────────────────────────
+  //
+  // The mobile app never holds Keycloak admin credentials.  Profile and
+  // password operations are delegated to the core-service through the
+  // parent's own JWT, and the backend performs the admin-API calls
+  // server-side using credentials held in environment variables.
+
+  /// Update the parent's display name. Backend identifies the user from JWT.
+  Future<bool> updateDisplayName({ required String firstName }) async {
+    final accessToken = await getAccessToken();
+    if (accessToken == null) return false;
+
+    final url = Uri.parse("${AppConfig.backendBaseUrl}/parent/me/profile");
+    try {
+      final res = await http.patch(
+        url,
+        headers: {
+          'Content-Type':  'application/json',
+          'Authorization': 'Bearer $accessToken',
+        },
+        body: jsonEncode({'firstName': firstName}),
+      ).timeout(const Duration(seconds: 10));
+      return res.statusCode == 204 || res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Change the parent's password.  Backend verifies the current password
+  /// (via OIDC password grant) before resetting it via the admin API.
+  /// Returns `{'success': true}` or `{'success': false, 'message': '...'}`.
+  Future<Map<String, dynamic>> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final accessToken = await getAccessToken();
+    if (accessToken == null) {
+      return {'success': false, 'message': 'Not authenticated. Please log in again.'};
+    }
+
+    final url = Uri.parse("${AppConfig.backendBaseUrl}/parent/me/password");
+    try {
+      final res = await http.post(
+        url,
+        headers: {
+          'Content-Type':  'application/json',
+          'Authorization': 'Bearer $accessToken',
+        },
+        body: jsonEncode({
+          'currentPassword': currentPassword,
+          'newPassword':     newPassword,
+        }),
+      ).timeout(const Duration(seconds: 10));
+
+      if (res.statusCode == 204 || res.statusCode == 200) {
+        return {'success': true};
+      }
+
+      // Surface the backend-provided error message when available.
+      try {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map) {
+          final msg = decoded['message'];
+          if (msg is String) return {'success': false, 'message': msg};
+        }
+      } catch (_) {}
+
+      return {
+        'success': false,
+        'message': res.statusCode == 400
+            ? 'Current password is incorrect.'
+            : 'Failed to update password. Please try again.',
+      };
+    } catch (_) {
+      return {'success': false, 'message': 'Network error. Please try again.'};
     }
   }
 }
