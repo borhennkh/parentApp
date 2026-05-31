@@ -10,6 +10,7 @@ import '../widgets/toast.dart';
 import '../services/monitoring_service.dart';
 import '../services/story_ai_service.dart';
 import '../models/child_profile.dart';
+import '../features/bonding/widgets/bond_snapshot_card.dart';
 import 'login_screen.dart';
 import 'home/setup_state_home.dart';
 import 'monitoring/widgets/common.dart' show AppIconView;
@@ -561,6 +562,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         if (hasWeekly) ...[_buildWeeklySparkline(), const SizedBox(height: 14)],
         _buildQuickStats(pid: pid, childName: childName),
         const SizedBox(height: 14),
+        // Family Bond snapshot — level + best streak from gamification.
+        // Tap into the Bond tab for full interactions (vault, kudos, quests).
+        if (cid != null && cid.isNotEmpty) ...[
+          BondSnapshotCard(pairingId: cid),
+          const SizedBox(height: 14),
+        ],
         if (hasInsight) ...[_buildInsightCard(), const SizedBox(height: 14)],
         _buildStoryCard(pid: pid, cid: cid),
         const SizedBox(height: 14),

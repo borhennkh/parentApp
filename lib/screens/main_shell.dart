@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../features/bonding/screens/bond_dashboard_screen.dart';
 import 'home_screen.dart';
 import 'monitoring/app_usage_screen.dart';
 import 'monitoring/device_usage_screen.dart';
@@ -88,6 +89,16 @@ class _MainShellState extends State<MainShell> {
     return child is Map ? (child['name'] as String? ?? '') : '';
   }
 
+  // Bonding/gamification screens key by the child profile id (which doubles
+  // as the gamification pairing_id on the backend).
+  String get _activeChildId {
+    final children = _profile['children'] as List<dynamic>? ?? [];
+    if (children.isEmpty) return '';
+    final safeIdx = _activeChildIndex.clamp(0, children.length - 1);
+    final child   = children[safeIdx];
+    return child is Map ? (child['id'] as String? ?? '') : '';
+  }
+
   void _switchTab(int index) {
     if (_currentTab == index) return;
     HapticFeedback.selectionClick();
@@ -135,6 +146,17 @@ class _MainShellState extends State<MainShell> {
                     parentId: _parentId,
                     childName: _activeChildName,
                   ),
+                  // Bond tab — gamification dashboard. Falls back to a small
+                  // placeholder when no child is selected (so the IndexedStack
+                  // always has 5 children matching the 5 nav items).
+                  _activeChildId.isEmpty
+                      ? const _BondTabEmpty(key: ValueKey('bond-empty'))
+                      : BondDashboardScreen(
+                          key: ValueKey('bond-$childKey'),
+                          pairingId: _activeChildId,
+                          parentId: _parentId,
+                          childId: _activeChildId,
+                        ),
                   SettingsScreen(
                     key: const ValueKey('settings'),
                     profile: _profile,
@@ -170,10 +192,11 @@ class _FloatingNavBar extends StatelessWidget {
   const _FloatingNavBar({required this.currentIndex, required this.onTap});
 
   static const _items = [
-    (icon: Icons.home_outlined,      filled: Icons.home_rounded,        label: 'Home'),
-    (icon: Icons.shield_outlined,    filled: Icons.shield_rounded,      label: 'Controls'),
-    (icon: Icons.bar_chart_outlined, filled: Icons.bar_chart_rounded,   label: 'Activity'),
-    (icon: Icons.settings_outlined,  filled: Icons.settings_rounded,    label: 'Settings'),
+    (icon: Icons.home_outlined,        filled: Icons.home_rounded,        label: 'Home'),
+    (icon: Icons.shield_outlined,      filled: Icons.shield_rounded,      label: 'Controls'),
+    (icon: Icons.bar_chart_outlined,   filled: Icons.bar_chart_rounded,   label: 'Activity'),
+    (icon: Icons.favorite_outline,     filled: Icons.favorite_rounded,    label: 'Bond'),
+    (icon: Icons.settings_outlined,    filled: Icons.settings_rounded,    label: 'Settings'),
   ];
 
   @override
@@ -273,6 +296,36 @@ class _NavPill extends StatelessWidget {
               child: Text(label),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Bond-tab placeholder when no child is selected yet ───────────────────────
+
+class _BondTabEmpty extends StatelessWidget {
+  const _BondTabEmpty({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      backgroundColor: Color(0xFFF6F5FA),
+      body: Center(
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.favorite_outline, size: 56, color: Color(0xFFB0AECA)),
+              SizedBox(height: 16),
+              Text(
+                'Add or link a child to start building family bonds.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFF6B6789), fontSize: 14),
+              ),
+            ],
+          ),
         ),
       ),
     );
