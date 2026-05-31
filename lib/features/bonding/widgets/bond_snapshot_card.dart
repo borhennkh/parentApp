@@ -1,17 +1,13 @@
 // Compact "Family Bond" snapshot for the parent's Home tab.
 //
-// Self-loads level + best streak from /v2/gamification/level and /streak
-// for the active child. Display-only — full interactions live on the Bond
-// tab (BondDashboardScreen).
+// Self-loads level + best streak from /v2/gamification/level + /summary/week.
+// Display-only — full interactions live on the Bond tab.
 
 import 'package:flutter/material.dart';
 
 import '../data/bonding_api.dart';
 import '../models/bonding_models.dart';
-
-const _kPurple = Color(0xFF7A5AF8);
-const _kDarkTitle = Color(0xFF2D1B69);
-const _kMuted = Color(0xFF9893B4);
+import 'bond_design.dart';
 
 class BondSnapshotCard extends StatefulWidget {
   const BondSnapshotCard({super.key, required this.pairingId});
@@ -47,7 +43,6 @@ class _BondSnapshotCardState extends State<BondSnapshotCard> {
     }
     setState(() => _loading = true);
     final lvl = await _api.childLevel(widget.pairingId);
-    // Best-streak comes from the weekly summary aggregation.
     final ws = await _api.weeklySummary(widget.pairingId);
     if (!mounted) return;
     setState(() {
@@ -66,69 +61,88 @@ class _BondSnapshotCardState extends State<BondSnapshotCard> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [_kPurple.withAlpha(18), const Color(0xFFFFF1F4)],
+          colors: [
+            BondPal.purple.withOpacity(0.10),
+            const Color(0xFFFFF1F4),
+          ],
         ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _kPurple.withAlpha(40)),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: BondPal.purple.withOpacity(0.25)),
       ),
       child: _loading
           ? const SizedBox(
-              height: 64,
+              height: 60,
               child: Center(
                 child: SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  width: 18, height: 18,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: BondPal.purple),
                 ),
               ),
             )
           : Row(
               children: [
                 Container(
-                  width: 48,
-                  height: 48,
+                  width: 56, height: 56,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: BondPal.purple.withOpacity(0.18),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
-                  child: Text(_level.emoji, style: const TextStyle(fontSize: 26)),
+                  child: Text(_level.emoji,
+                      style: const TextStyle(fontSize: 30)),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Row(children: [
-                        Icon(Icons.favorite_rounded, size: 14, color: _kPurple),
-                        SizedBox(width: 4),
-                        Text('Family Bond',
-                            style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: _kPurple,
-                                letterSpacing: 0.3)),
+                      Row(children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: BondPal.purple,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text('Family Bond',
+                              style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  letterSpacing: 0.3)),
+                        ),
                       ]),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 6),
                       Text(
                         'Level ${_level.level} — ${_level.title}',
                         style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
-                            color: _kDarkTitle),
+                            color: BondPal.dark),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         _bestStreak > 0
                             ? '🔥  $_bestStreak-day ${_bestStreakType.toLowerCase().replaceAll('_', ' ')} streak'
-                            : 'No active streak yet',
+                            : _level.starsToNextLevel > 0
+                                ? '${_level.starsToNextLevel}⭐ to next level'
+                                : 'Top tier reached!',
                         style: const TextStyle(
-                            fontSize: 12, color: _kMuted),
+                            fontSize: 12, color: BondPal.muted),
                       ),
                     ],
                   ),
                 ),
-                const Icon(Icons.chevron_right_rounded, color: _kMuted),
+                const Icon(Icons.chevron_right_rounded,
+                    color: BondPal.muted),
               ],
             ),
     );

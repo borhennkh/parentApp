@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:async';
+
+import '../features/bonding/data/bonding_api.dart';
 import '../features/bonding/screens/bond_dashboard_screen.dart';
 import 'home_screen.dart';
 import 'monitoring/app_usage_screen.dart';
@@ -30,11 +33,44 @@ class _MainShellState extends State<MainShell> {
   int _activeChildIndex = 0;
   int _currentTab       = 0;
 
+  // Pending-action count on the Bond tab — drives the red dot badge over the
+  // heart icon. Sum of REQUESTED time-pass + REQUESTED prize redemptions for
+  // the active child.
+  final _bondingApi = BondingApi();
+  int _bondPendingCount = 0;
+  Timer? _bondPoll;
+
   @override
   void initState() {
     super.initState();
     _profile = _copyProfile(widget.parentProfile);
     _restoreActiveChild();
+    // Poll pending Bond actions every 45s while the shell is alive. Cheap:
+    // 2 small GETs per tick. Cancelled in dispose.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshBondPending());
+    _bondPoll = Timer.periodic(
+      const Duration(seconds: 45), (_) => _refreshBondPending(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _bondPoll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshBondPending() async {
+    final pid = _activeChildId;
+    if (pid.isEmpty || !mounted) return;
+    try {
+      final passes = await _bondingApi.timePasses(pid);
+      final reds   = await _bondingApi.redemptions(pid);
+      final count = passes.where((p) => p['status'] == 'REQUESTED').length
+                  + reds.where((r) => r['status'] == 'REQUESTED').length;
+      if (mounted) setState(() => _bondPendingCount = count);
+    } catch (_) {
+      // Network hiccup → ignore; the next poll will retry.
+    }
   }
 
   Map<String, dynamic> _copyProfile(Map<String, dynamic> raw) {
@@ -74,6 +110,8 @@ class _MainShellState extends State<MainShell> {
   void _onChildChanged(int index) {
     setState(() => _activeChildIndex = index);
     _persistActiveChild(index);
+    // New active child → refresh the Bond badge for the new pairing.
+    _refreshBondPending();
   }
 
   void _onProfileChanged(Map<String, dynamic> updated) =>
@@ -173,7 +211,13 @@ class _MainShellState extends State<MainShell> {
               right:  _kNavHPadding,
               child:  _FloatingNavBar(
                 currentIndex: _currentTab,
-                onTap: _switchTab,
+                onTap: (i) {
+                  _switchTab(i);
+                  // Refresh the badge after the parent visits Bond — they
+                  // probably acted on pending requests while there.
+                  if (i == 3) _refreshBondPending();
+                },
+                bondBadgeCount: _bondPendingCount,
               ),
             ),
           ],
@@ -188,8 +232,14 @@ class _MainShellState extends State<MainShell> {
 class _FloatingNavBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
+  // Count badge to render over the Bond pill (index 3); 0 = hidden.
+  final int bondBadgeCount;
 
-  const _FloatingNavBar({required this.currentIndex, required this.onTap});
+  const _FloatingNavBar({
+    required this.currentIndex,
+    required this.onTap,
+    this.bondBadgeCount = 0,
+  });
 
   static const _items = [
     (icon: Icons.home_outlined,        filled: Icons.home_rounded,        label: 'Home'),
@@ -231,6 +281,7 @@ class _FloatingNavBar extends StatelessWidget {
             filledIcon: item.filled,
             label:      item.label,
             isSelected: isSelected,
+            badge:      i == 3 ? bondBadgeCount : 0,
             onTap:      () => onTap(i),
           );
         }),
@@ -246,6 +297,9 @@ class _NavPill extends StatelessWidget {
   final IconData filledIcon;
   final String   label;
   final bool     isSelected;
+  // Optional red-dot badge with a count overlay (e.g. pending Bond actions).
+  // 0 = hidden, 1-9 = number, 10+ = "9+".
+  final int      badge;
   final VoidCallback onTap;
 
   const _NavPill({
@@ -254,6 +308,7 @@ class _NavPill extends StatelessWidget {
     required this.label,
     required this.isSelected,
     required this.onTap,
+    this.badge = 0,
   });
 
   @override
@@ -265,23 +320,54 @@ class _NavPill extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            // Icon bubble
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOut,
-              width:  46,
-              height: 34,
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? _kPurple.withAlpha(22)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Icon(
-                isSelected ? filledIcon : icon,
-                size:  22,
-                color: isSelected ? _kPurple : const Color(0xFFB0AECA),
-              ),
+            // Icon bubble with optional count badge top-right.
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOut,
+                  width:  46,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? _kPurple.withAlpha(22)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    isSelected ? filledIcon : icon,
+                    size:  22,
+                    color: isSelected ? _kPurple : const Color(0xFFB0AECA),
+                  ),
+                ),
+                if (badge > 0)
+                  Positioned(
+                    top: -4,
+                    right: 2,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 5, vertical: 2),
+                      constraints: const BoxConstraints(
+                          minWidth: 16, minHeight: 16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEF4444),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      child: Text(
+                        badge > 9 ? '9+' : '$badge',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          height: 1.0,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 3),
             // Label

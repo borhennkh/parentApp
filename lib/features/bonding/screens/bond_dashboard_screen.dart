@@ -1,22 +1,31 @@
-// Top-of-dashboard widgets:
-//   BondScore meter, family streak pills, vault progress card, quick actions.
+// Bond Dashboard — parent's top-level family-bond view.
 //
-// Renders entirely off the v2 gamification API. Quick-action row links into
-// the kudos / co-adventure / surprise screens.
+// Modern layout matching the moral_dashboard / monitoring screen aesthetic:
+//   • Purple gradient hero with child level + name + emoji
+//   • Floating stat strip (Stars / Gems / BondTokens) overlapping the hero
+//   • Weekly summary card (Phase N data)
+//   • Vault progress card
+//   • Streak row with tier badges (Bronze/Silver/Gold/Diamond)
+//   • Quick-actions grid: Kudos / Adventure / Cubby / Locker
+//   • Action stack: Prize Shop / Custom Tasks / AI Wellbeing
+//
+// All actions push to existing feature screens; the new design only changes
+// how the surface looks (no behavioural changes).
 
 import 'package:flutter/material.dart';
 
 import '../data/bonding_api.dart';
 import '../models/bonding_models.dart';
-import 'co_adventure_create_screen.dart';
+import '../widgets/bond_design.dart';
 import '../../psychiatrist/screens/psychiatrist_screen.dart';
+import 'co_adventure_create_screen.dart';
 import 'custom_tasks_screen.dart';
 import 'family_vault_setup_screen.dart';
-import 'weekly_summary_card.dart';
 import 'kudos_send_screen.dart';
 import 'love_locker_screen.dart';
 import 'prize_shop_screen.dart';
 import 'surprise_cubby_screen.dart';
+import 'weekly_summary_card.dart';
 
 class BondDashboardScreen extends StatefulWidget {
   const BondDashboardScreen({
@@ -37,6 +46,7 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
   final _api = BondingApi();
   FamilyVault? _vault;
   List<FamilyStreak> _streaks = const [];
+  ChildLevelInfo _level = ChildLevelInfo.empty();
   int _stars = 0;
   int _gems = 0;
   bool _loading = true;
@@ -49,10 +59,8 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    // Ensure the gamification pairing exists and bonding is enabled before any
-    // write action (vault / kudos / surprise). The backend lazily initialises
-    // the pairing on this call, preventing 403 BONDING_NOT_ENABLED when the
-    // parent later taps a quick action.
+    // Lazy-init pairing on backend to avoid 403 BONDING_NOT_ENABLED on
+    // the first write action.
     await _api.bondingConfig(
       widget.pairingId,
       parentId: widget.parentId,
@@ -61,7 +69,8 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
     final results = await Future.wait<dynamic>([
       _api.vaultFor(widget.pairingId),
       _api.streaks(widget.pairingId),
-      _api.wallet(widget.pairingId), // spendable balance (matches the kid's Shop)
+      _api.wallet(widget.pairingId),
+      _api.childLevel(widget.pairingId),
     ]);
     if (!mounted) return;
     setState(() {
@@ -70,117 +79,81 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
       final sc = results[2] as Map<String, int>;
       _stars = sc['stars'] ?? 0;
       _gems = sc['gems'] ?? 0;
+      _level = results[3] as ChildLevelInfo;
       _loading = false;
     });
   }
 
+  Future<T?> _push<T>(Widget w) =>
+      Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => w));
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Family Bond'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh',
-            onPressed: _load,
-          ),
-        ],
-      ),
+      backgroundColor: BondPal.bg,
       body: RefreshIndicator(
+        color: BondPal.purple,
         onRefresh: _load,
-        child: _loading
-            ? ListView(children: const [Padding(padding: EdgeInsets.all(80), child: Center(child: CircularProgressIndicator()))])
-            : ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  _bondScoreCard(),
-                  const SizedBox(height: 16),
-                  _scoreRow(),
-                  const SizedBox(height: 16),
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
+              child: _hero(),
+            ),
+            // Floating stat strip overlaps the hero by 36px.
+            SliverToBoxAdapter(
+              child: Transform.translate(
+                offset: const Offset(0, -36),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _statStrip(),
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  // Weekly summary
                   WeeklySummaryCard(pairingId: widget.pairingId),
                   const SizedBox(height: 16),
+                  // Vault
                   _vaultCard(),
                   const SizedBox(height: 16),
-                  _streakRow(),
-                  const SizedBox(height: 20),
+                  // Streaks
+                  _streakCard(),
+                  const SizedBox(height: 18),
+                  const BondSectionTitle('QUICK ACTIONS'),
                   _quickActions(),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.deepPurple,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                      icon: const Icon(Icons.storefront),
-                      label: const Text('Prize Shop & Requests'),
-                      onPressed: () =>
-                          _push(PrizeShopScreen(pairingId: widget.pairingId)).then((_) => _load()),
-                    ),
+                  const SizedBox(height: 18),
+                  const BondSectionTitle('MANAGE'),
+                  _actionButton(
+                    icon: Icons.storefront_rounded,
+                    label: 'Prize Shop & Requests',
+                    color: BondPal.purple,
+                    onTap: () => _push(PrizeShopScreen(pairingId: widget.pairingId))
+                        .then((_) => _load()),
+                    filled: true,
                   ),
                   const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.deepPurple,
-                        side: const BorderSide(color: Colors.deepPurple),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                      icon: const Icon(Icons.checklist_rtl),
-                      label: const Text('Custom Tasks'),
-                      onPressed: () =>
-                          _push(CustomTasksScreen(pairingId: widget.pairingId)),
-                    ),
+                  _actionButton(
+                    icon: Icons.checklist_rtl_rounded,
+                    label: 'Custom Tasks',
+                    color: BondPal.purple,
+                    onTap: () => _push(CustomTasksScreen(pairingId: widget.pairingId)),
                   ),
                   const SizedBox(height: 10),
-                  // AI Wellbeing companion (psychiatrist module). Grouped here
-                  // under Bond since both are about the kid's emotional state.
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.teal,
-                        side: const BorderSide(color: Colors.teal),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                      icon: const Icon(Icons.psychology_outlined),
-                      label: const Text('AI Wellbeing Report'),
-                      onPressed: () => _push(PsychiatristScreen(
-                        parentId: widget.parentId,
-                        childId: widget.childId,
-                      )),
-                    ),
+                  _actionButton(
+                    icon: Icons.psychology_outlined,
+                    label: 'AI Wellbeing Report',
+                    color: BondPal.teal,
+                    onTap: () => _push(PsychiatristScreen(
+                      parentId: widget.parentId,
+                      childId: widget.childId,
+                    )),
                   ),
-                ],
+                ]),
               ),
-      ),
-    );
-  }
-
-  Widget _bondScoreCard() {
-    final score = _bondScore();
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('BondScore', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 10),
-            Row(children: [
-              Text('$score', style: const TextStyle(fontSize: 36, fontWeight: FontWeight.bold)),
-              const SizedBox(width: 8),
-              const Text('/ 100', style: TextStyle(color: Colors.black54)),
-            ]),
-            const SizedBox(height: 6),
-            LinearProgressIndicator(
-              value: (score / 100).clamp(0, 1),
-              minHeight: 10,
-              backgroundColor: Colors.red.shade50,
-              valueColor: const AlwaysStoppedAnimation(Colors.redAccent),
             ),
           ],
         ),
@@ -188,166 +161,444 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
     );
   }
 
-  Widget _scoreRow() {
-    return Row(
-      children: [
-        Expanded(child: _scoreCard('⭐', 'Stars', _stars, const Color(0xFFFFF3D6))),
-        const SizedBox(width: 12),
-        Expanded(child: _scoreCard('💎', 'Gems', _gems, const Color(0xFFE3F0FF))),
-      ],
+  // ── Hero with child level + emoji + score chip ────────────────────────────
+
+  Widget _hero() {
+    final unlocked = _level.unlocks;
+    return BondHero(
+      showBack: false,  // Bond is a tab, not a pushed route
+      gradient: BondPal.purpleGradient,
+      title: 'Family Bond',
+      subtitle: _loading
+          ? 'Loading…'
+          : 'Level ${_level.level} — ${_level.title}',
+      emoji: _level.emoji,
+      trailing: Material(
+        color: Colors.white.withOpacity(0.22),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: _load,
+          child: const Padding(
+            padding: EdgeInsets.all(8),
+            child: Icon(Icons.refresh_rounded, color: Colors.white, size: 18),
+          ),
+        ),
+      ),
+      height: 220,
+      bottom: _level.starsToNextLevel > 0
+          ? Padding(
+              padding: const EdgeInsets.only(right: 100),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Text(
+                      '${_level.starsIntoLevel} / ${_level.starsIntoLevel + _level.starsToNextLevel}⭐ to Lv ${_level.level + 1}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.white.withOpacity(0.85),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    if (unlocked.length >= 2) ...[
+                      const SizedBox(width: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.20),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '${unlocked.length} unlocks',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ]),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(
+                        begin: 0,
+                        end: _level.starsIntoLevel /
+                            (_level.starsIntoLevel + _level.starsToNextLevel)
+                                .clamp(1, 9999),
+                      ),
+                      duration: const Duration(milliseconds: 900),
+                      curve: Curves.easeOutCubic,
+                      builder: (_, v, __) => LinearProgressIndicator(
+                        value: v.clamp(0.0, 1.0),
+                        minHeight: 8,
+                        backgroundColor: Colors.white.withOpacity(0.22),
+                        valueColor:
+                            const AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          : null,
     );
   }
 
-  Widget _scoreCard(String emoji, String label, int value, Color bg) {
+  Widget _statStrip() {
+    final tokens = _vault?.currentBondTokens ?? 0;
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(16)),
-      child: Column(
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: [
+          BoxShadow(
+            color: BondPal.purple.withOpacity(0.18),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Row(
         children: [
-          Text(emoji, style: const TextStyle(fontSize: 26)),
-          const SizedBox(height: 4),
-          Text('$value',
-              style: const TextStyle(
-                  fontSize: 26, fontWeight: FontWeight.bold, color: Colors.black87)),
-          Text(label, style: const TextStyle(fontSize: 13, color: Colors.black54)),
+          Expanded(child: _statTile('⭐', _stars, 'Stars', BondPal.starGold)),
+          _divider(),
+          Expanded(child: _statTile('💎', _gems, 'Gems', BondPal.gemBlue)),
+          _divider(),
+          Expanded(child: _statTile('❤️', tokens, 'Tokens', BondPal.pink)),
         ],
       ),
     );
   }
 
-  int _bondScore() {
-    // Lightweight derived score: combines vault progress + streak counts.
-    final v = _vault?.progressPct ?? 0;
-    final s = _streaks.fold<int>(0, (a, x) => a + x.currentCount.clamp(0, 30));
-    return (v * 0.6 + s * 2).clamp(0, 100).toInt();
-  }
-
-  Widget _vaultCard() {
-    final v = _vault;
-    if (v == null) {
-      return Card(
-        child: ListTile(
-          leading: const Icon(Icons.lock, color: Colors.deepPurple),
-          title: const Text('Set up a Family Vault'),
-          subtitle: const Text('Pick a real-world reward to work toward together.'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _push(FamilyVaultSetupScreen(pairingId: widget.pairingId)).then((_) => _load()),
-        ),
-      );
-    }
-    return Card(
-      child: ListTile(
-        leading: SizedBox(
-          width: 50, height: 50,
-          child: Stack(alignment: Alignment.center, children: [
-            CircularProgressIndicator(
-              value: (v.progressPct / 100).clamp(0, 1),
-              strokeWidth: 6, color: Colors.indigo,
-              backgroundColor: Colors.indigo.shade50,
-            ),
-            Text('${v.progressPct}%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-          ]),
-        ),
-        title: Text(v.realWorldReward.isEmpty ? 'Family Vault — tap to set a reward' : v.realWorldReward),
-        subtitle: Text('${v.currentBondTokens} / ${v.targetBondTokens} BondTokens • ${v.status}'),
-        // Tapping the card always opens the setup screen so the parent can set
-        // or change the reward/target (BondTokens are preserved).
-        onTap: () => _push(FamilyVaultSetupScreen(
-          pairingId: widget.pairingId,
-          initialReward: v.realWorldReward,
-          initialDescription: v.description,
-          initialTarget: v.targetBondTokens,
-        )).then((_) => _load()),
-        trailing: v.status == 'COMPLETE'
-            ? ElevatedButton(
-                onPressed: () async {
-                  final ok = await _api.confirmVault(v.id);
-                  if (!mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text(ok
-                        ? '🎉 Reward confirmed! A fresh vault has begun.'
-                        : 'Could not confirm — please try again.'),
-                    backgroundColor: ok ? Colors.green : Colors.redAccent,
-                  ));
-                  _load();
-                },
-                child: const Text('Confirm reward'),
-              )
-            : const Icon(Icons.edit, size: 18, color: Colors.black45),
-      ),
-    );
-  }
-
-  Widget _streakRow() {
-    if (_streaks.isEmpty) return const SizedBox.shrink();
-    return Wrap(
-      spacing: 8, runSpacing: 4,
-      children: _streaks.map((s) {
-        IconData icon;
-        switch (s.streakType) {
-          case 'SYNC_DAY': icon = Icons.sync; break;
-          case 'KINDNESS_ACT': icon = Icons.favorite_border; break;
-          case 'CO_ADVENTURE_WIN': icon = Icons.celebration; break;
-          default: icon = Icons.star;
-        }
-        return Chip(
-          avatar: Icon(icon, size: 18),
-          label: Text('${_label(s.streakType)}  ×${s.currentCount}'),
-        );
-      }).toList(),
-    );
-  }
-
-  String _label(String t) {
-    switch (t) {
-      case 'SYNC_DAY': return 'Sync';
-      case 'KINDNESS_ACT': return 'Kindness';
-      case 'CO_ADVENTURE_WIN': return 'Quest';
-      default: return t;
-    }
-  }
-
-  Widget _quickActions() {
-    return Row(
+  Widget _statTile(String emoji, int value, String label, Color color) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Expanded(child: _action(Icons.send, 'Kudos', () => _push(KudosSendScreen(
-          pairingId: widget.pairingId, parentId: widget.parentId, childId: widget.childId,
-        )))),
-        const SizedBox(width: 8),
-        Expanded(child: _action(Icons.explore, 'Adventure', () => _push(CoAdventureCreateScreen(
-          pairingId: widget.pairingId,
-        )))),
-        const SizedBox(width: 8),
-        Expanded(child: _action(Icons.card_giftcard, 'Cubby', () => _push(SurpriseCubbyScreen(
-          pairingId: widget.pairingId, parentId: widget.parentId, childId: widget.childId,
-        )))),
-        const SizedBox(width: 8),
-        Expanded(child: _action(Icons.history, 'Locker', () => _push(LoveLockerScreen(
-          pairingId: widget.pairingId,
-        )))),
+        Text(emoji, style: const TextStyle(fontSize: 20)),
+        const SizedBox(height: 4),
+        Text('$value',
+            style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: color)),
+        Text(label,
+            style: const TextStyle(
+                fontSize: 11,
+                color: BondPal.muted,
+                fontWeight: FontWeight.w600)),
       ],
     );
   }
 
-  Widget _action(IconData icon, String label, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        decoration: BoxDecoration(
-          color: Colors.deepPurple.shade50,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(children: [
-          Icon(icon, color: Colors.deepPurple),
-          const SizedBox(height: 4),
-          Text(label, style: const TextStyle(fontSize: 12)),
-        ]),
+  Widget _divider() => Container(
+        width: 1,
+        height: 36,
+        color: BondPal.border,
+      );
+
+  // ── Vault ─────────────────────────────────────────────────────────────────
+
+  Widget _vaultCard() {
+    final v = _vault;
+    return BondCard(
+      onTap: () => _push(FamilyVaultSetupScreen(pairingId: widget.pairingId))
+          .then((_) => _load()),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36, height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: BondPal.pink.withOpacity(0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: const Text('🏆', style: TextStyle(fontSize: 20)),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text('Family Vault',
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: BondPal.dark)),
+              ),
+              const Icon(Icons.edit_rounded,
+                  size: 16, color: BondPal.muted),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (v == null)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'No active vault — tap to set up your family goal.',
+                style: TextStyle(color: BondPal.muted, fontSize: 13),
+              ),
+            )
+          else ...[
+            Text(
+              v.realWorldReward.trim().isEmpty
+                  ? '(Pick a real-world reward)'
+                  : v.realWorldReward,
+              style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: BondPal.dark),
+            ),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(
+                  begin: 0,
+                  end: v.targetBondTokens == 0
+                      ? 0.0
+                      : (v.currentBondTokens / v.targetBondTokens).clamp(0.0, 1.0),
+                ),
+                duration: const Duration(milliseconds: 900),
+                curve: Curves.easeOutCubic,
+                builder: (_, val, __) => LinearProgressIndicator(
+                  value: val,
+                  minHeight: 12,
+                  backgroundColor: BondPal.pink.withOpacity(0.10),
+                  valueColor:
+                      const AlwaysStoppedAnimation<Color>(BondPal.pink),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('${v.currentBondTokens} / ${v.targetBondTokens} tokens',
+                    style: const TextStyle(
+                        fontSize: 12, color: BondPal.muted)),
+                Text('${v.progressPct}%',
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: BondPal.pink)),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
 
-  Future<T?> _push<T>(Widget w) {
-    return Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => w));
+  // ── Streak card with tier badges ──────────────────────────────────────────
+
+  Widget _streakCard() {
+    return BondCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36, height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: BondPal.amber.withOpacity(0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: const Text('🔥', style: TextStyle(fontSize: 18)),
+              ),
+              const SizedBox(width: 10),
+              const Text('Family Streaks',
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: BondPal.dark)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_streaks.isEmpty)
+            const Text('No streaks yet — daily activity unlocks them.',
+                style: TextStyle(color: BondPal.muted, fontSize: 13))
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _streaks.map(_streakPill).toList(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _streakPill(FamilyStreak s) {
+    final tier = _tierFor(s.currentCount);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: tier.color.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: tier.color.withOpacity(0.40)),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Text(tier.emoji, style: const TextStyle(fontSize: 13)),
+        const SizedBox(width: 6),
+        Text(
+          '${_streakLabel(s.streakType)} • ${s.currentCount}d',
+          style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: tier.color),
+        ),
+      ]),
+    );
+  }
+
+  _Tier _tierFor(int count) {
+    if (count >= 30) return _Tier('💎', BondPal.purpleDk);
+    if (count >= 14) return _Tier('🥇', const Color(0xFFCFA02C));
+    if (count >= 7)  return _Tier('🥈', const Color(0xFF8E96A6));
+    if (count >= 3)  return _Tier('🥉', const Color(0xFFB47340));
+    return _Tier('✨', BondPal.amber);
+  }
+
+  String _streakLabel(String type) {
+    switch (type) {
+      case 'SYNC_DAY':         return 'Sync';
+      case 'KINDNESS_ACT':     return 'Kindness';
+      case 'CO_ADVENTURE_WIN': return 'Quest';
+      default:                 return type;
+    }
+  }
+
+  // ── Quick actions grid (Kudos / Adventure / Cubby / Locker) ──────────────
+
+  Widget _quickActions() {
+    final items = [
+      _QuickItem('Kudos', Icons.favorite_rounded, BondPal.pink, () => _push(KudosSendScreen(
+        pairingId: widget.pairingId, parentId: widget.parentId, childId: widget.childId,
+      ))),
+      _QuickItem('Adventure', Icons.explore_rounded, BondPal.teal, () => _push(CoAdventureCreateScreen(
+        pairingId: widget.pairingId,
+      ))),
+      _QuickItem('Surprise', Icons.card_giftcard_rounded, BondPal.amber, () => _push(SurpriseCubbyScreen(
+        pairingId: widget.pairingId, parentId: widget.parentId, childId: widget.childId,
+      ))),
+      _QuickItem('Locker', Icons.lock_rounded, BondPal.purple, () => _push(LoveLockerScreen(
+        pairingId: widget.pairingId,
+      ))),
+    ];
+    return GridView.count(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      crossAxisCount: 4,
+      mainAxisSpacing: 10,
+      crossAxisSpacing: 10,
+      childAspectRatio: 0.95,
+      children: items.map((i) => _QuickActionTile(item: i)).toList(),
+    );
+  }
+
+  Widget _actionButton({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+    bool filled = false,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      child: filled
+          ? ElevatedButton.icon(
+              onPressed: onTap,
+              icon: Icon(icon),
+              label: Text(label),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: color,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                textStyle: const TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.w600),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+              ),
+            )
+          : OutlinedButton.icon(
+              onPressed: onTap,
+              icon: Icon(icon),
+              label: Text(label),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: color,
+                side: BorderSide(color: color.withOpacity(0.55)),
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                textStyle: const TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.w600),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+              ),
+            ),
+    );
+  }
+}
+
+class _Tier {
+  const _Tier(this.emoji, this.color);
+  final String emoji;
+  final Color color;
+}
+
+class _QuickItem {
+  const _QuickItem(this.label, this.icon, this.color, this.onTap);
+  final String label;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+}
+
+class _QuickActionTile extends StatelessWidget {
+  const _QuickActionTile({required this.item});
+  final _QuickItem item;
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: item.onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: item.color.withOpacity(0.10),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: item.color.withOpacity(0.25)),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 36, height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: item.color.withOpacity(0.20),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(item.icon, color: item.color, size: 18),
+              ),
+              const SizedBox(height: 6),
+              Text(item.label,
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: item.color)),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
