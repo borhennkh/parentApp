@@ -243,6 +243,36 @@ class BondingApi {
   Future<void> denyTimePass(String id) async =>
       _dio.post('v2/gamification/timepass/$id/deny');
 
+  // ── Per-app approval-mode policy (HYBRID shop) ────────────────────────
+  Future<List<Map<String, dynamic>>> timePassPolicies(String pairingId) async {
+    final r = await _dio.get('v2/gamification/timepass/policy/$pairingId');
+    if (r.statusCode == 200 && r.data is Map) {
+      final list = (r.data as Map)['policies'] as List? ?? const [];
+      return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    }
+    return const [];
+  }
+
+  /// Upsert a policy row. Pass `packageName: ''` to set the pairing-wide
+  /// default. `mode` must be `'AUTO'` or `'ASK'`.
+  Future<bool> setTimePassPolicy({
+    required String pairingId,
+    required String packageName,
+    required String mode,
+  }) async {
+    final r = await _dio.post('v2/gamification/timepass/policy', data: {
+      'pairing_id': pairingId,
+      'package_name': packageName,
+      'mode': mode,
+    });
+    return r.statusCode == 200 || r.statusCode == 201;
+  }
+
+  Future<bool> deleteTimePassPolicy(String policyId) async {
+    final r = await _dio.delete('v2/gamification/timepass/policy/$policyId');
+    return r.statusCode == 200 || r.statusCode == 204;
+  }
+
   // Surprise ---------------------------------------------------------
   Future<bool> sendSurprise({
     required String pairingId,
