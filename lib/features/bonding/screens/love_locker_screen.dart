@@ -108,7 +108,7 @@ class _LoveLockerScreenState extends State<LoveLockerScreen> {
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 80),
                 sliver: SliverList(
                   delegate: SliverChildBuilderDelegate(
                     (_, i) {

@@ -102,7 +102,7 @@ class _FamilyVaultSetupScreenState extends State<FamilyVaultSetupScreen> {
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 18)),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 80),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
                 const BondSectionTitle('PICK A REWARD'),

@@ -353,7 +353,7 @@ class _NowTab extends StatelessWidget {
     final safety = warnings.where((w) => w.isSafety).toList();
     final normal = warnings.where((w) => !w.isSafety).toList();
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
       children: [
         if (moods.isNotEmpty) ...[
           _moodTimeline(),
@@ -824,7 +824,7 @@ class _ReportsTab extends StatelessWidget {
       );
     }
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
       children: reports
           .map((r) => Padding(
                 padding: const EdgeInsets.only(bottom: 12),
