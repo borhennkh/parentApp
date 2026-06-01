@@ -121,18 +121,15 @@ class _BondDashboardScreenState extends State<BondDashboardScreen> {
             SliverToBoxAdapter(
               child: _hero(),
             ),
-            // Floating stat strip overlaps the hero by 36px.
+            // Stat strip sits cleanly below the hero (no overlap).
             SliverToBoxAdapter(
-              child: Transform.translate(
-                offset: const Offset(0, -36),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _statStrip(),
-                ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: _statStrip(),
               ),
             ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
                   // Weekly summary

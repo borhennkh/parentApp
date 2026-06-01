@@ -119,15 +119,12 @@ class _PsychiatristScreenState extends State<PsychiatristScreen>
                 height: 200,
               ),
             ),
-            // Floating status card overlapping the hero
+            // Status card sits cleanly below the hero (no overlap).
             if (!_loading)
               SliverToBoxAdapter(
-                child: Transform.translate(
-                  offset: const Offset(0, -36),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _statusCard(tierColor),
-                  ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: _statusCard(tierColor),
                 ),
               ),
             if (_flash != null)
@@ -162,7 +159,7 @@ class _PsychiatristScreenState extends State<PsychiatristScreen>
             // Tab bar (styled)
             SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(16, _loading ? 16 : 0, 16, 8),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                 child: Container(
                   height: 44,
                   padding: const EdgeInsets.all(4),
