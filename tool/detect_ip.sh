@@ -23,10 +23,11 @@ if [ -z "$IP" ]; then
     IP="10.0.2.2"
 fi
 
+# Backend traffic goes through the Nginx API gateway over HTTPS (:443); Keycloak stays direct.
 KEYCLOAK_URL="http://${IP}:8080"
-BACKEND_URL="http://${IP}:3000"
-DJANGO_URL="http://${IP}:8000/api"
-STORYTELLER_URL="http://${IP}:3001"
+BACKEND_URL="https://${IP}/api/core"
+DJANGO_URL="https://${IP}/api/monitoring"
+STORYTELLER_URL="https://${IP}/api/storyteller"
 
 cat > "${ROOT}/.flutter-define.json" <<EOF
 {

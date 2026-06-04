@@ -28,10 +28,11 @@ if (-not $ip) {
     $ip = "10.0.2.2"
 }
 
+# Backend traffic goes through the Nginx API gateway over HTTPS (:443); Keycloak stays direct.
 $keycloakUrl    = "http://${ip}:8080"
-$backendUrl     = "http://${ip}:3000"
-$djangoUrl      = "http://${ip}:8001/api"
-$storytellerUrl = "http://${ip}:3001"
+$backendUrl     = "https://${ip}/api/core"
+$djangoUrl      = "https://${ip}/api/monitoring"
+$storytellerUrl = "https://${ip}/api/storyteller"
 
 # --- Write .flutter-define.json (read by flutter --dart-define-from-file) ---
 $json = @{

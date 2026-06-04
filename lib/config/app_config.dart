@@ -12,27 +12,30 @@ class AppConfig {
     );
   }
 
+  // Backend traffic goes through the Nginx API gateway over HTTPS (:443), which
+  // routes by URL prefix. Keycloak (above) stays direct on :8080: its
+  // issuer/JWKS are bound to that host.
   static String get backendBaseUrl {
-    if (kIsWeb) return 'http://localhost:3000';
+    if (kIsWeb) return 'https://localhost/api/core';
     return const String.fromEnvironment(
       'BACKEND_BASE_URL',
-      defaultValue: 'http://10.0.2.2:3000',
+      defaultValue: 'https://10.0.2.2/api/core',
     );
   }
 
   static String get djangoBaseUrl {
-    if (kIsWeb) return 'http://localhost:8001/api';
+    if (kIsWeb) return 'https://localhost/api/monitoring';
     return const String.fromEnvironment(
       'DJANGO_BASE_URL',
-      defaultValue: 'http://10.0.2.2:8001/api',
+      defaultValue: 'https://10.0.2.2/api/monitoring',
     );
   }
 
   static String get storytellerBaseUrl {
-    if (kIsWeb) return 'http://localhost:3001';
+    if (kIsWeb) return 'https://localhost/api/storyteller';
     return const String.fromEnvironment(
       'STORYTELLER_BASE_URL',
-      defaultValue: 'http://10.0.2.2:3001',
+      defaultValue: 'https://10.0.2.2/api/storyteller',
     );
   }
 }
