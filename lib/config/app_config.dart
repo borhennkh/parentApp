@@ -3,12 +3,12 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 class AppConfig {
   // Web: Keycloak/backend run on the same machine, so use localhost directly.
   // Physical device: LAN IP is injected by run.ps1 / run.sh via --dart-define.
-  // Emulator (plain `flutter run`): falls back to 10.0.2.2 (Android loopback).
+  // Emulator (plain `flutter run`): falls back to 192.168.1.154 (Android loopback).
   static String get keycloakBaseUrl {
     if (kIsWeb) return 'http://localhost:8080';
     return const String.fromEnvironment(
       'KEYCLOAK_BASE_URL',
-      defaultValue: 'http://10.0.2.2:8080',
+      defaultValue: 'http://192.168.1.154:8080',
     );
   }
 
@@ -19,7 +19,7 @@ class AppConfig {
     if (kIsWeb) return 'https://localhost/api/core';
     return const String.fromEnvironment(
       'BACKEND_BASE_URL',
-      defaultValue: 'https://10.0.2.2/api/core',
+      defaultValue: 'https://192.168.1.154/api/core',
     );
   }
 
@@ -27,7 +27,7 @@ class AppConfig {
     if (kIsWeb) return 'https://localhost/api/monitoring';
     return const String.fromEnvironment(
       'DJANGO_BASE_URL',
-      defaultValue: 'https://10.0.2.2/api/monitoring',
+      defaultValue: 'https://192.168.1.154/api/monitoring',
     );
   }
 
@@ -35,7 +35,7 @@ class AppConfig {
     if (kIsWeb) return 'https://localhost/api/storyteller';
     return const String.fromEnvironment(
       'STORYTELLER_BASE_URL',
-      defaultValue: 'https://10.0.2.2/api/storyteller',
+      defaultValue: 'https://192.168.1.154/api/storyteller',
     );
   }
 }
